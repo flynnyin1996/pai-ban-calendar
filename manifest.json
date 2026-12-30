@@ -1,0 +1,26 @@
+{
+  "background_color": "#faf2e8",
+  "description": "慧和兼职的排班日历，数据只存在这台手机里。",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "180x180",
+      "src": "icon-180.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "any",
+      "sizes": "512x512",
+      "src": "icon-512.png",
+      "type": "image/png"
+    }
+  ],
+  "lang": "zh-CN",
+  "name": "排班日历",
+  "orientation": "portrait",
+  "scope": ".",
+  "short_name": "排班日历",
+  "start_url": ".",
+  "theme_color": "#faf2e8"
+}

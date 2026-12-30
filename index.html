@@ -1,8 +1,12 @@
 <!doctype html>
-<!-- 这是排班日历的真正应用页（放在 assets/ 里是为了让同目录的 sw.js
-     能接管它做离线缓存；根 index.html 只是跳转壳。改功能改这个文件，
-     并同步检查 index.html 跳转壳和 ./sw.js。数据存 localStorage/
-     IndexedDB，与路径无关。） -->
+<!-- 这是排班日历的真正应用页，两种部署共用同一份文件：
+     1) Muse 托管：本文件在 assets/app.html，根 index.html 只是跳转壳；
+     2) GitHub Pages 根目录（/pai-ban-calendar/）：本文件改名 index.html
+        放根目录，sw.js、manifest.json、两个图标一起放根目录。
+     sw.js 必须与本页同目录才能接管离线缓存；页面里所有相对路径
+     （./sw.js、manifest.json、图标）都按同目录写，两种部署都成立，
+     不要改成绝对路径。改功能改这个文件，并同步检查 index.html
+     跳转壳和 assets/sw.js。数据存 localStorage/IndexedDB，与路径无关。） -->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -17,8 +21,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#faf2e8" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#211a15" media="(prefers-color-scheme: dark)">
-<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon-v2.png">
-<link rel="icon" type="image/png" href="apple-touch-icon-v2.png">
+<link rel="apple-touch-icon" sizes="180x180" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-180.png">
+<link rel="manifest" href="manifest.json">
 <script>try{var _s=JSON.parse(localStorage.getItem("paiBanLocal.v1")||"null");
 if(_s&&_s.settings){if(_s.settings.theme==="light"||_s.settings.theme==="dark")
 document.documentElement.setAttribute("data-theme",_s.settings.theme);
@@ -447,8 +452,6 @@ textarea.paste{width:100%;min-height:76px;border-radius:15px;border:1.5px solid 
   .cap{font-size:10.5px;padding:1px 6px}.note{font-size:10px}
 }
 </style>
-<link rel="manifest" href="./manifest.webmanifest">
-<link rel="apple-touch-icon" href="./icon-180.png">
 </head>
 <body>
 <div class="splash" id="splash" aria-hidden="true">
@@ -914,8 +917,10 @@ function autoSnapshot(){
 var now=new Date();
 var viewY=now.getFullYear(),viewM=now.getMonth();
 var editKey=null,draft={hui:null,jian:null},editDirty=false;
-/* 离线缓存状态：pending 准备中 / ready 已缓存秒开 / failed 没装上 / unsupported 不支持 */
-var swCacheState="pending",swError="";
+/* 离线缓存状态：pending 准备中 / ready 已缓存秒开 / failed 没装上 / unsupported 不支持。
+   swPhase 是 pending 时的具体进度，swError 是 failed/unsupported 的具体原因，
+   都直接显示给用户，不再只有一个笼统的「未生效」。 */
+var swCacheState="pending",swError="",swPhase="";
 function swStatusText(){
   if(swCacheState==="ready")return "离线缓存已就绪，打开不用等网络";
   if(swCacheState==="failed")return "离线缓存未生效，打开需要联网（记录不受影响）";
@@ -929,8 +934,8 @@ function swDetailText(){
     return "未生效"+(swError?"（"+swError+"）":"")+
       "。点「重新尝试」；还不行就确认是用 Safari 或桌面图标打开的。";
   if(swCacheState==="unsupported")
-    return "此浏览器不支持离线缓存，请用 Safari 打开并添加到主屏幕。";
-  return "正在把日历缓存到手机，第一次需要联网稍等几秒…";
+    return (swError||"此浏览器不支持离线缓存")+"，请用 Safari 打开并添加到主屏幕。";
+  return swPhase||"正在把日历缓存到手机，第一次需要联网稍等几秒…";
 }
 
 function applySettings(){
@@ -1807,7 +1812,7 @@ function refreshBackupSheet(){
     (state.updatedAt?" · 上次保存 "+fmtTime(state.updatedAt):"")+
     " · 数据只存在这台手机（双份保存） · "+swStatusText();
   $("swStatusDetail").textContent=swDetailText();
-  $("swRetryBtn").disabled=swCacheState==="pending";
+  $("swRetryBtn").disabled=false; /* 准备中也能点，重新注册是安全的 */
   $("swRetryBtn").textContent=swCacheState==="ready"?"检查更新":"重新尝试";
   var snaps=readSnaps();
   $("snapList").innerHTML=snaps.length?snaps.map(function(s,i){
@@ -1953,38 +1958,174 @@ try{
 render();updateSavedPill();refreshBackupSheet();
 window.__paiBanBooted=true;
 maybeShowOnboardFirst();
-/* 离线缓存：sw.js 与本页同在 assets/（托管平台只打包 index.html +
-   assets/，根目录的 sw.js 不会被发布；旧版把 sw.js 放 assets/ 却想
-   接管根页面，注册被浏览器拒绝、缓存永远装不上——这正是桌面图标
-   每次都要重新联网加载的原因）。注册后 install 预缓存本页，之后
-   cache-first 秒开、后台更新，断网也能进。
-   注册结果不静默吞掉：状态写进「备份与设置」，桌面图标里失败还会提示。 */
+/* 离线缓存：register("./sw.js") 相对本页地址注册，scope "./" 就是本页
+   所在目录——Muse 托管时是 assets/，GitHub Pages 根目录部署时是
+   /pai-ban-calendar/，两种都成立，不要写死绝对路径。
+   状态判定等三件事齐了才算 ready：serviceWorker.ready 有 active worker、
+   controllerchange 后本页被接管（或已有 active，下次打开必被接管）、
+   且缓存里确实有应用页（app.html/index.html/目录本身任一键命中，
+   根目录部署时页面叫 index.html，只查 app.html 会误报未生效）。
+   失败只在确定性事件时报（注册被拒、worker 安装失败变 redundant、
+   自愈重缓存失败、长时间无进展），并写明具体原因；慢网络只是
+   pending 显示进度，之后装好了会自动翻成 ready，不误报。 */
 window.__paiBanSWState="pending";
-function setSWState(s){
+function setSWState(s,detail){
   swCacheState=s;window.__paiBanSWState=s;
+  if(s==="pending")swPhase=detail||swPhase;
+  if(s==="failed"||s==="unsupported")swError=detail||swError;
+  if(s==="ready"){swError="";swPhase=""}
   refreshBackupSheet();
 }
-var swMsgBound=false,swUpdateToastShown=false;
-function registerSW(){
-  var standalone=window.navigator.standalone===true||
+var swMsgBound=false,swUpdateToastShown=false,swReg=null,swAttempt=0,
+    swWasFailed=false,swRepairTried=false,swPollTimer=null,
+    swDeadlineTimer=null,swPollTicks=0;
+function swStandalone(){
+  return window.navigator.standalone===true||
     (window.matchMedia&&matchMedia("(display-mode: standalone)").matches);
-  function failed(err){
-    if(window.__paiBanSWState==="ready")return;
-    var msg=String((err&&err.message)||err||"");
-    /* 给用户看中文原因，原始错误只进 console */
-    if(/[一-鿿]/.test(msg))swError=msg.slice(0,80);
-    else if(/scope/i.test(msg))swError="缓存范围不被浏览器允许";
-    else if(/script|404|fetch|network/i.test(msg))swError="缓存文件没加载到，检查网络后重试";
-    else if(/support|secure|insecure/i.test(msg))swError="当前打开方式不支持离线缓存";
-    else swError="浏览器拒绝了缓存注册";
-    setSWState("failed");
-    if(window.console&&console.warn)console.warn("离线缓存注册失败：",err);
-    if(standalone)toast("离线缓存没装上，打开仍需联网（记录不受影响）");
+}
+function swFailReason(err){
+  var name=String((err&&err.name)||""),msg=String((err&&err.message)||err||"");
+  if(/[一-鿿]/.test(msg))return msg.slice(0,90);
+  var raw=(name?name+": ":"")+msg;
+  if(name==="SecurityError"||/scope|secure|insecure/i.test(msg))
+    return "浏览器拒绝注册（缓存范围或 https 问题）["+raw.slice(0,60)+"]";
+  if(name==="AbortError")return "注册被中断，点「重新尝试」["+raw.slice(0,60)+"]";
+  if(name==="InvalidStateError")
+    return "浏览器状态异常，关掉页面重新打开再试["+raw.slice(0,60)+"]";
+  if(/404|fetch|network|script|load/i.test(msg))
+    return "sw.js 没加载到（404 或网络被拦截），检查网络后重试["+raw.slice(0,60)+"]";
+  return "注册失败["+raw.slice(0,80)+"]";
+}
+function swFailed(err,attempt){
+  if(attempt!==undefined&&attempt!==swAttempt)return;
+  if(swCacheState==="ready")return;
+  swWasFailed=true;
+  setSWState("failed",swFailReason(err));
+  if(window.console&&console.warn)console.warn("离线缓存未生效：",err);
+  if(swStandalone())toast("离线缓存没装上，打开仍需联网（记录不受影响）");
+}
+function swReady(){
+  var wasFailed=swWasFailed;
+  swWasFailed=false;
+  if(swPollTimer){clearInterval(swPollTimer);swPollTimer=null}
+  if(swDeadlineTimer){clearTimeout(swDeadlineTimer);swDeadlineTimer=null}
+  setSWState("ready");
+  if(wasFailed)toast("离线缓存已就绪，之后打开不用等网络");
+}
+/* 缓存里有没有应用页：两种部署的键都查 */
+function swCacheHit(){
+  if(!window.caches)return Promise.resolve(false);
+  var keys=[],seen={};
+  function add(u){
+    try{
+      var h=new URL(u,document.baseURI).href;
+      if(!seen[h]){seen[h]=1;keys.push(h)}
+    }catch(e){}
   }
-  if(!("serviceWorker" in navigator)||!window.isSecureContext){
-    setSWState("unsupported");return;
+  add("./app.html");add("./index.html");add("./");
+  if(swReg&&swReg.scope){
+    add(swReg.scope+"app.html");add(swReg.scope+"index.html");add(swReg.scope);
   }
-  setSWState("pending");
+  var next=function(i){
+    if(i>=keys.length)return Promise.resolve(false);
+    return caches.match(keys[i],{ignoreSearch:true})
+      .then(function(hit){return hit?true:next(i+1)})
+      .catch(function(){return next(i+1)});
+  };
+  return next(0);
+}
+function swRepair(worker,attempt){
+  var done=false;
+  function finish(ok,err){
+    if(done)return;done=true;
+    if(ok){swVerify(attempt);return}
+    swFailed(new Error("重新缓存失败："+(err||"应用页没加载到，检查网络后重试")),attempt);
+  }
+  try{
+    var ch=new MessageChannel();
+    ch.port1.onmessage=function(ev){
+      finish(!!(ev.data&&ev.data.ok),ev.data&&ev.data.error);
+    };
+    worker.postMessage({type:"PRECACHE"},[ch.port2]);
+    setTimeout(function(){finish(false,"重新缓存超时，网络可能太慢")},30000);
+  }catch(e){finish(false,String((e&&e.message)||e))}
+}
+function swVerify(attempt){
+  if(attempt!==undefined&&attempt!==swAttempt)return;
+  if(swCacheState==="ready")return;
+  if(!("serviceWorker" in navigator))return;
+  var reg=swReg,controller=navigator.serviceWorker.controller;
+  swCacheHit().then(function(hit){
+    if(attempt!==undefined&&attempt!==swAttempt)return;
+    if(swCacheState==="ready")return;
+    var active=reg&&reg.active;
+    if(hit&&(controller||active)){swReady();return}
+    if(hit){setSWState("pending","缓存已下载好，正在生效，稍等几秒…");return}
+    if(active||controller){
+      /* 服务在、页面没进缓存（缓存被系统清掉等）：发 PRECACHE 自愈一次 */
+      if(!swRepairTried){
+        swRepairTried=true;
+        setSWState("pending","缓存服务已启动，正在把日历重新存进手机…");
+        swRepair(active||controller,attempt);
+      }
+      return;
+    }
+    if(reg&&reg.installing)
+      setSWState("pending","正在下载离线缓存，第一次需要联网，稍等几秒…");
+    else if(reg&&reg.waiting){
+      setSWState("pending","新版缓存正在生效…");
+      try{reg.waiting.postMessage({type:"SKIP_WAITING"})}catch(e){}
+    }
+  }).catch(function(){});
+}
+function swWatchWorker(worker){
+  if(!worker||worker.__paiBanWatched)return;
+  worker.__paiBanWatched=true;
+  worker.addEventListener("statechange",function(){
+    if(worker.state==="activated"){
+      if(swCacheState==="ready"){
+        if(!swUpdateToastShown){
+          swUpdateToastShown=true;
+          toast("日历有新版本了","重新加载",function(){location.reload()});
+        }
+      }else swVerify();
+    }else if(worker.state==="redundant"){
+      /* 安装失败（预缓存没成功）。若还有旧版在工作，不算未生效 */
+      if(navigator.serviceWorker.controller||(swReg&&swReg.active))swVerify();
+      else swFailed(new Error(
+        "安装失败：第一次预缓存没成功（应用页没加载到，检查网络后点「重新尝试」）"));
+    }
+  });
+}
+function swWatchReg(reg){
+  if(!reg)return;
+  swReg=reg;
+  swWatchWorker(reg.installing);
+  swWatchWorker(reg.waiting);
+  swWatchWorker(reg.active);
+  if(!reg.__paiBanWatched){
+    reg.__paiBanWatched=true;
+    reg.addEventListener("updatefound",function(){
+      swWatchWorker(reg.installing);
+      if(swCacheState!=="ready")
+        setSWState("pending","正在下载离线缓存，第一次需要联网，稍等几秒…");
+    });
+  }
+}
+function registerSW(){
+  var attempt=++swAttempt;
+  var wasReady=swCacheState==="ready";
+  swRepairTried=false;swPollTicks=0;
+  if(!window.isSecureContext){
+    setSWState("unsupported","当前是 http 打开，离线缓存需要 https");return;
+  }
+  if(!("serviceWorker" in navigator)){
+    setSWState("unsupported","此浏览器不支持离线缓存（微信等内置浏览器不行）");return;
+  }
+  if(!window.caches){
+    setSWState("unsupported","此浏览器不支持 Cache Storage");return;
+  }
+  if(!wasReady)setSWState("pending","正在注册离线缓存…");
   if(!swMsgBound){
     swMsgBound=true;
     navigator.serviceWorker.addEventListener("message",function(ev){
@@ -1993,43 +2134,63 @@ function registerSW(){
         toast("日历有新版本了","重新加载",function(){location.reload()});
       }
     });
+    /* 首次安装 claim 后本页被接管的那一刻重新判定，不等轮询 */
+    navigator.serviceWorker.addEventListener("controllerchange",function(){
+      swVerify();
+    });
+    document.addEventListener("visibilitychange",function(){
+      if(!document.hidden&&swCacheState!=="ready")swVerify();
+    });
   }
-  var settled=false;
-  var timer=setTimeout(function(){
-    if(!settled)failed(new Error("缓存准备超时，网络可能太慢"));
-  },15000);
-  var regRef=null;
+  /* 轮询兜底：ready/controllerchange 在部分 iOS 版本上不及时 */
+  if(swPollTimer)clearInterval(swPollTimer);
+  swPollTimer=setInterval(function(){
+    if(attempt!==swAttempt||swCacheState==="ready"||++swPollTicks>72){
+      clearInterval(swPollTimer);swPollTimer=null;return;
+    }
+    swVerify(attempt);
+  },2500);
+  if(swDeadlineTimer)clearTimeout(swDeadlineTimer);
+  swDeadlineTimer=setTimeout(function(){
+    if(attempt!==swAttempt||swCacheState==="ready")return;
+    /* 90 秒还没就绪才报失败，并按当时状态说清卡在哪一步；
+       之后若装好了，轮询/controllerchange 仍会翻成 ready */
+    var reg=swReg;
+    if(!reg)swFailed(new Error(
+      "注册超时：sw.js 没加载到（网络太慢或被拦截），换个网络点「重新尝试」"),attempt);
+    else if(reg.installing)swFailed(new Error(
+      "安装超时：第一次缓存下载太慢，换个网络点「重新尝试」"),attempt);
+    else if(reg.waiting)swFailed(new Error(
+      "新版缓存一直没生效，关掉页面重新打开再试"),attempt);
+    else if(reg.active||navigator.serviceWorker.controller)swFailed(new Error(
+      "缓存服务已启动但页面没存进去，点「重新尝试」"),attempt);
+    else swFailed(new Error("缓存一直没装上，点「重新尝试」"),attempt);
+  },90000);
   try{
-    navigator.serviceWorker.register("./sw.js")
+    navigator.serviceWorker.register("./sw.js",{scope:"./",updateViaCache:"none"})
       .then(function(reg){
-        regRef=reg||null;
-        if(reg&&reg.update)reg.update().catch(function(){});
-        return navigator.serviceWorker.ready;
+        if(attempt!==swAttempt)return;
+        swWatchReg(reg);
+        swVerify(attempt);
+        if(reg&&reg.update)reg.update().then(function(){
+          if(wasReady&&attempt===swAttempt&&!reg.installing&&!reg.waiting)
+            toast("已是最新版，离线缓存已就绪");
+        }).catch(function(){});
       })
-      .then(function(readyReg){
-        var reg=readyReg||regRef;
-        /* 真正确认本页已进缓存，才算装好，不只看注册没报错 */
-        if(!reg||!reg.scope)
-          throw new Error("当前打开方式不支持离线缓存，请用 Safari 或桌面图标打开");
-        if(!window.caches)throw new Error("当前打开方式不支持离线缓存");
-        return caches.match(new URL("app.html",reg.scope).href,{ignoreSearch:true});
-      })
-      .then(function(hit){
-        settled=true;clearTimeout(timer);
-        if(hit){swError="";setSWState("ready")}
-        else failed(new Error("页面还没进缓存"));
-      })
-      .catch(function(err){
-        settled=true;clearTimeout(timer);failed(err);
-      });
-  }catch(err){
-    settled=true;clearTimeout(timer);failed(err);
-  }
+      .catch(function(err){swFailed(err,attempt)});
+  }catch(err){swFailed(err,attempt)}
+  /* ready 等 active worker 就绪后再判定一次（与 register 并行等） */
+  navigator.serviceWorker.ready.then(function(reg){
+    if(attempt!==swAttempt)return;
+    swWatchReg(reg);
+    swVerify(attempt);
+  }).catch(function(){});
 }
 registerSW();
 $("swRetryBtn").addEventListener("click",function(){
+  var wasReady=swCacheState==="ready";
   registerSW();
-  toast("正在重新尝试缓存…");
+  toast(wasReady?"正在检查更新…":"正在重新尝试缓存…");
 });
 if(navigator.storage&&navigator.storage.persist){
   persistAsked=true;navigator.storage.persist().catch(function(){});
