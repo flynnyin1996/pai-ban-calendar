@@ -1,0 +1,2081 @@
+<!doctype html>
+<!-- 这是排班日历的真正应用页（放在 assets/ 里是为了让同目录的 sw.js
+     能接管它做离线缓存；根 index.html 只是跳转壳。改功能改这个文件，
+     并同步检查 index.html 跳转壳和 ./sw.js。数据存 localStorage/
+     IndexedDB，与路径无关。） -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>排班日历</title>
+<meta name="description" content="慧和兼职的排班日历，数据只存在这台手机里。">
+<!-- iOS 主屏幕 App -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="排班日历">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#faf2e8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#211a15" media="(prefers-color-scheme: dark)">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon-v2.png">
+<link rel="icon" type="image/png" href="apple-touch-icon-v2.png">
+<script>try{var _s=JSON.parse(localStorage.getItem("paiBanLocal.v1")||"null");
+if(_s&&_s.settings){if(_s.settings.theme==="light"||_s.settings.theme==="dark")
+document.documentElement.setAttribute("data-theme",_s.settings.theme);
+if(/^#[0-9a-fA-F]{6}$/.test(_s.settings.ring||""))
+document.documentElement.style.setProperty("--ring",_s.settings.ring)}}catch(e){}</script>
+<style>
+:root{
+  color-scheme:light;
+  --bg:#faf2e8; --card:#fffdf9; --card2:#fff8ef;
+  --ink:#3d2f26; --ink2:#7a624e; --ink3:#9a8065;
+  --line:#f0e3d2; --line2:#e7d6bf;
+  --peach:#e8875a; --peach-bg:#fbe4d2; --peach-ink:#a8511f;
+  --mint:#5d9b82; --mint-bg:#ddefe4; --mint-ink:#2f6b52;
+  --ring:#e8875a;
+  --dark:#3d2f26; --dark-ink:#fdf6ec;
+  --shadow:0 10px 30px rgba(122,84,50,.10),0 2px 8px rgba(122,84,50,.06);
+  --radius:24px;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --bg:#211a15; --card:#2c231c; --card2:#33291f;
+    --ink:#f2e7d8; --ink2:#cdb198; --ink3:#ab9276;
+    --line:#40332a; --line2:#4d3d31;
+    --peach:#f0a173; --peach-bg:#4a3121; --peach-ink:#ffc39c;
+    --mint:#8fc7ab; --mint-bg:#274034; --mint-ink:#b5e2cb;
+    --dark:#f2e7d8; --dark-ink:#33261b;
+    --shadow:0 10px 30px rgba(0,0,0,.35);
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#211a15; --card:#2c231c; --card2:#33291f;
+  --ink:#f2e7d8; --ink2:#cdb198; --ink3:#ab9276;
+  --line:#40332a; --line2:#4d3d31;
+  --peach:#f0a173; --peach-bg:#4a3121; --peach-ink:#ffc39c;
+  --mint:#8fc7ab; --mint-bg:#274034; --mint-ink:#b5e2cb;
+  --dark:#f2e7d8; --dark-ink:#33261b;
+  --shadow:0 10px 30px rgba(0,0,0,.35);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{scroll-behavior:smooth}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  padding:calc(env(safe-area-inset-top,0px) + 14px) 16px calc(max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) + 28px);
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:600px;margin:0 auto}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0;touch-action:manipulation;
+  transition:transform .13s ease}
+button:active{transform:scale(.96)}
+.day{transition:transform .13s ease,background .13s ease}
+.day:active{transform:scale(.955)}
+:focus-visible{outline:2.5px solid var(--peach);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+
+/* 头部 */
+.head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+h1,.title-text{font-size:34px;line-height:1.15;margin:2px 0 6px;font-weight:800;letter-spacing:.5px}
+.title-btn{display:flex;align-items:center;gap:9px;text-align:left;border-radius:16px}
+.title-btn .title-text{display:block;margin-bottom:2px}
+.title-chev{flex:none;width:30px;height:30px;border-radius:50%;background:var(--card);
+  border:1px solid var(--line);box-shadow:var(--shadow);display:grid;place-items:center;
+  color:var(--peach-ink);margin-top:2px}
+.picker-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+.picker-year{font-size:26px;font-weight:800}
+.picker-nav{display:flex;gap:9px}
+.picker-nav button{width:44px;height:44px;border-radius:50%;background:var(--card2);
+  border:1px solid var(--line);font-size:20px;display:grid;place-items:center}
+.picker-months{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;will-change:transform,opacity}
+.picker-months .month{min-height:78px}
+.picker-months .month.pop-in{animation:pickerPop .42s cubic-bezier(.34,1.56,.64,1) both}
+@keyframes pickerPop{from{opacity:0;transform:scale(.72) translateY(10px)}to{opacity:1;transform:scale(1) translateY(0)}}
+.picker-today{width:100%;height:52px;border-radius:16px;background:var(--dark);color:var(--dark-ink);
+  font-size:16px;font-weight:800;margin-top:18px}
+.sub{color:var(--ink2);font-size:13.5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.saved-pill{background:var(--mint-bg);color:var(--mint-ink);font-size:11.5px;font-weight:700;
+  padding:3px 9px;border-radius:999px;display:inline-flex;align-items:center;gap:4px}
+.saved-pill::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--mint)}
+.saved-pill.warn{background:#f7ddd6;color:#a03424}
+.saved-pill.warn::before{background:#c0392b}
+.nav{display:flex;gap:10px;padding-top:4px}
+.nav button{width:46px;height:46px;border-radius:50%;background:var(--card);box-shadow:var(--shadow);
+  font-size:22px;color:var(--ink);display:grid;place-items:center;border:1px solid var(--line)}
+.today-btn{margin-top:10px;background:var(--card);border:1px solid var(--line);border-radius:999px;
+  padding:0 16px;height:38px;font-size:13.5px;font-weight:700;color:var(--peach-ink);box-shadow:var(--shadow)}
+.today-btn[hidden]{display:none}
+
+/* 添加到主屏幕引导 */
+.guide{margin-top:16px;background:var(--card2);border:1.5px dashed var(--line2);border-radius:var(--radius);
+  padding:16px 18px;position:relative}
+.guide[hidden]{display:none}
+.guide h2{font-size:16px;margin:0 0 8px}
+.guide ol{margin:0;padding-left:20px;color:var(--ink2);font-size:14px;line-height:1.75}
+.guide b{color:var(--ink)}
+.guide .x{position:absolute;top:8px;right:8px;width:38px;height:38px;font-size:17px;color:var(--ink3)}
+.guide .share-ico{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:6px;
+  background:var(--peach-bg);color:var(--peach-ink);vertical-align:-5px;margin:0 2px}
+
+/* 日历卡 */
+.cal-card{margin-top:16px;background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);
+  padding:14px 8px 10px;border:1px solid var(--line)}
+.week{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;color:var(--ink2);
+  font-size:13px;font-weight:600;padding:2px 0 10px}
+.week .we{color:var(--peach-ink)}
+.grid{display:grid;grid-template-columns:repeat(7,1fr);will-change:transform,opacity}
+.day{position:relative;min-height:86px;padding:6px 1px 5px;border-top:1px solid var(--line);
+  display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:2.5px;
+  user-select:none;-webkit-user-select:none;
+  -webkit-touch-callout:none;touch-action:pan-y}
+.day:nth-child(-n+7){border-top:0}
+.day .num{position:relative;font-size:18.5px;font-weight:700;line-height:1.25;min-width:28px;height:28px;
+  display:grid;place-items:center;border-radius:50%;padding:0 4px}
+/* 慧上班：日期旁一颗小桃橙点，不再用圈箍住整格 */
+.day .hui-dot{position:absolute;top:3px;right:-7px;width:7px;height:7px;border-radius:50%;
+  background:var(--ring);box-shadow:0 0 0 2px var(--card)}
+.day.we .num{color:var(--peach-ink)}
+.day.other{opacity:.38}
+.day.today .num{background:var(--peach);color:#fff}
+.day:active{background:var(--card2)}
+.day.pop{animation:pop .38s ease}
+@keyframes pop{0%{transform:scale(1)}40%{transform:scale(1.09)}100%{transform:scale(1)}}
+.cap{font-size:11px;font-weight:700;line-height:1.5;padding:1px 7px;border-radius:999px;white-space:nowrap}
+.cap.hui{background:var(--peach-bg);color:var(--peach-ink);transform:rotate(-1.2deg)}
+.cap.jian{background:var(--mint-bg);color:var(--mint-ink);transform:rotate(.8deg)}
+.cap.rest{background:transparent;color:var(--ink3);font-weight:600}
+.note{font-size:10.5px;color:var(--ink2);line-height:1.32;font-weight:500;text-align:center;max-width:100%;
+  overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;word-break:break-all}
+
+/* 汇总 */
+.card{margin-top:18px;background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);
+  border:1px solid var(--line);padding:18px 20px}
+.card h2{font-size:18px;margin:0}
+.card h2 .hint{font-size:12.5px;color:var(--ink3);font-weight:500;margin-left:8px}
+.sum-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.shot-btn{flex:none;display:inline-flex;align-items:center;gap:7px;height:42px;padding:0 16px;
+  border-radius:999px;background:var(--dark);color:var(--dark-ink);font-size:14.5px;font-weight:800}
+.shot-btn svg{flex:none}
+.shot-btn[disabled]{opacity:.55}
+.sum-row{display:flex;align-items:baseline;gap:10px;padding:13px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.sum-row:last-of-type{border-bottom:0}
+.dot{width:11px;height:11px;border-radius:50%;align-self:center;flex:none}
+.dot.hui{background:var(--peach)} .dot.jian{background:var(--mint)}
+.sum-row .who{font-size:16px;font-weight:700;min-width:44px}
+.sum-row .big{font-size:26px;font-weight:800}
+.sum-row .unit{color:var(--ink2);font-size:13.5px}
+.sum-row .detail{margin-left:auto;color:var(--ink2);font-size:13.5px}
+.sum-foot{color:var(--ink2);font-size:13.5px;padding-top:11px}
+
+/* 全年汇总入口 + 弹层 */
+.year-btn{margin-top:14px;width:100%;display:flex;align-items:center;gap:14px;text-align:left;
+  background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+  box-shadow:var(--shadow);padding:17px 20px}
+.year-btn .ico{flex:none;width:46px;height:46px;border-radius:15px;background:var(--peach-bg);
+  color:var(--peach-ink);display:grid;place-items:center}
+.year-btn .t{font-size:17px;font-weight:800}
+.year-btn .d{color:var(--ink2);font-size:13px;margin-top:3px;line-height:1.5}
+.year-btn .chev{margin-left:auto;flex:none;color:var(--ink3);display:grid;place-items:center}
+.month{background:var(--card2);border:1px solid var(--line);border-radius:18px;padding:13px 6px 11px;
+  text-align:center;min-height:72px}
+.month .m{font-size:16px;font-weight:800}
+.month .c{font-size:11.5px;color:var(--ink2);margin-top:4px}
+.month.cur{background:var(--dark);color:var(--dark-ink);border-color:var(--dark)}
+.month.cur .c{color:var(--dark-ink);opacity:.75}
+.month.viewing{outline:2px solid var(--peach);outline-offset:-2px}
+.ys-total{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:6px}
+.ys-total .cell{background:var(--card2);border:1px solid var(--line);border-radius:18px;
+  padding:14px 8px 12px;text-align:center}
+.ys-total .n{font-size:27px;font-weight:800;line-height:1.15}
+.ys-total .n small{font-size:13px;font-weight:700;color:var(--ink2)}
+.ys-total .l{font-size:12.5px;color:var(--ink2);margin-top:4px;font-weight:600}
+.ys-recorded{color:var(--ink2);font-size:13px;text-align:center;margin:10px 0 4px}
+.ys-months{will-change:transform,opacity}
+.ys-month{width:100%;display:flex;align-items:center;gap:12px;text-align:left;
+  padding:14px 6px;border-bottom:1px solid var(--line);border-radius:12px}
+.ys-month:last-child{border-bottom:0}
+.ys-month:active{background:var(--card2)}
+.ys-month .m{font-size:16.5px;font-weight:800;min-width:52px}
+.ys-month .tag{font-size:11px;font-weight:800;background:var(--peach);color:#fff;
+  padding:2px 8px;border-radius:999px}
+.ys-month .tag.viewing-tag{background:var(--peach-bg);color:var(--peach-ink)}
+.ys-month .c{margin-left:auto;color:var(--ink2);font-size:13.5px;white-space:nowrap}
+.ys-month .c b{color:var(--ink);font-size:15px}
+.ys-month .chev{flex:none;color:var(--ink3);display:grid;place-items:center}
+.ys-month.pop-in{animation:pickerPop .42s cubic-bezier(.34,1.56,.64,1) both}
+.ys-empty{color:var(--ink3);font-size:13px;text-align:center;padding:4px 0 10px}
+
+/* 页脚 */
+.legend{margin-top:24px;text-align:center;color:var(--ink2);font-size:13px;line-height:2}
+.legend .dot{display:inline-block;vertical-align:-1px;margin:0 3px 0 10px}
+.legend .hui-dot-ico{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ring);
+  vertical-align:1px;margin:0 3px 0 10px}
+.foot-btns{display:flex;justify-content:center;gap:6px;flex-wrap:wrap;margin-top:6px}
+.foot-btns button{color:var(--ink2);font-size:14px;font-weight:600;padding:10px 14px;min-height:44px;
+  text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--line2)}
+
+/* 弹层 */
+.mask{position:fixed;inset:0;background:rgba(61,42,28,.42);opacity:0;pointer-events:none;
+  transition:opacity .25s;z-index:40}
+.mask.on{opacity:1;pointer-events:auto}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:41;background:var(--card);
+  border-radius:28px 28px 0 0;max-width:600px;margin:0 auto;max-height:88dvh;overflow-y:auto;
+  transform:translateY(105%);visibility:hidden;outline:none;
+  transition:transform .38s cubic-bezier(.3,1.08,.36,1),visibility 0s linear .38s;
+  padding:10px 20px calc(max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) + 20px);
+  box-shadow:0 -12px 40px rgba(61,42,28,.25)}
+.sheet.on{transform:translateY(0);visibility:visible;
+  transition:transform .38s cubic-bezier(.3,1.08,.36,1),visibility 0s}
+.sheet.dragging{transition:none}
+.grab{height:26px;margin:-4px auto 6px;position:relative;touch-action:none;cursor:grab}
+.grab::after{content:"";position:absolute;left:50%;top:8px;transform:translateX(-50%);
+  width:42px;height:5px;border-radius:99px;background:var(--line2)}
+.sheet h2{font-size:21px;margin:0 0 2px}
+.sheet .sub2{color:var(--ink2);font-size:13.5px;margin-bottom:16px}
+.role-label{display:flex;align-items:center;gap:8px;font-weight:800;font-size:15.5px;margin:16px 0 9px}
+.seg{display:grid;grid-template-columns:repeat(5,1fr);gap:7px}
+.seg button{height:48px;border-radius:15px;background:var(--card2);border:1.5px solid var(--line);
+  font-size:14.5px;font-weight:700;color:var(--ink2)}
+.seg button{transition:transform .13s ease,background .18s ease,border-color .18s ease,color .18s ease}
+.seg button.sel-hui{background:var(--peach);border-color:var(--peach);color:#fff;animation:segPop .34s cubic-bezier(.34,1.56,.64,1)}
+.seg button.sel-jian{background:var(--mint);border-color:var(--mint);color:#fff;animation:segPop .34s cubic-bezier(.34,1.56,.64,1)}
+.seg button.sel-none{background:var(--dark);border-color:var(--dark);color:var(--dark-ink);animation:segPop .34s cubic-bezier(.34,1.56,.64,1)}
+@keyframes segPop{0%{transform:scale(.9)}55%{transform:scale(1.07)}100%{transform:scale(1)}}
+.note-input{width:100%;height:52px;border-radius:15px;border:1.5px solid var(--line);background:var(--card2);
+  padding:0 15px;font-size:16px;color:var(--ink);outline:none;font-family:inherit}
+.note-input:focus{border-color:var(--peach)}
+.chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}
+.chips button{background:var(--card2);border:1px solid var(--line);border-radius:999px;
+  padding:8px 13px;font-size:13px;color:var(--ink2);min-height:38px}
+.sheet-actions{display:flex;gap:10px;margin-top:22px}
+.btn-main{flex:1;height:54px;border-radius:17px;background:var(--dark);color:var(--dark-ink);
+  font-size:16.5px;font-weight:800}
+.btn-ghost{height:54px;padding:0 20px;border-radius:17px;background:var(--card2);
+  border:1.5px solid var(--line);font-size:15px;font-weight:700;color:var(--ink2)}
+.btn-danger{color:#c0392b}
+.prefill-hint{font-size:12.5px;color:var(--peach-ink);margin-top:8px;display:none}
+.prefill-hint.on{display:block}
+
+/* 备份/设置 */
+.set-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 0;
+  border-bottom:1px solid var(--line)}
+.set-row:last-child{border-bottom:0}
+.set-row .t{font-weight:700;font-size:15px}
+.set-row .d{color:var(--ink2);font-size:12.5px;margin-top:3px;line-height:1.55}
+.set-btn{flex:none;height:44px;padding:0 18px;border-radius:14px;background:var(--card2);
+  border:1.5px solid var(--line);font-weight:700;font-size:14px}
+.swatches{display:flex;gap:10px;flex:none}
+.swatches button{width:40px;height:40px;border-radius:50%;border:3px solid transparent}
+.swatches button.sel{border-color:var(--ink);transform:scale(1.08)}
+.theme-seg{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;flex:none;width:196px}
+.theme-seg button{height:42px;border-radius:13px;background:var(--card2);border:1.5px solid var(--line);
+  font-weight:700;font-size:13.5px;color:var(--ink2)}
+.theme-seg button.sel{background:var(--dark);color:var(--dark-ink);border-color:var(--dark)}
+.switch{flex:none;width:56px;height:34px;border-radius:99px;background:var(--line2);position:relative;transition:background .2s}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:28px;height:28px;border-radius:50%;
+  background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.2);transition:left .2s}
+.switch.on{background:var(--mint)}
+.switch.on::after{left:25px}
+textarea.paste{width:100%;min-height:76px;border-radius:15px;border:1.5px solid var(--line);
+  background:var(--card2);padding:12px 14px;font-size:16px;color:var(--ink);font-family:inherit;resize:vertical}
+.snap{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 0;border-bottom:1px solid var(--line)}
+.snap:last-child{border-bottom:0}
+.snap .d{font-size:13.5px;color:var(--ink2)}
+.snap button{height:40px;padding:0 15px;border-radius:12px;background:var(--card2);
+  border:1.5px solid var(--line);font-weight:700;font-size:13.5px;flex:none}
+.sec-title{font-size:14px;font-weight:800;color:var(--ink2);margin:22px 0 4px;letter-spacing:.5px}
+.help-list{color:var(--ink2);font-size:14.5px;line-height:1.85;padding-left:20px;margin:8px 0}
+.help-list b{color:var(--ink)}
+
+/* 截图全屏预览：长按图片存相册（iOS 网页不能静默写相册） */
+.shot-preview{position:fixed;inset:0;z-index:80;background:#18110c;color:#fdf6ec;
+  display:flex;flex-direction:column;
+  padding:calc(env(safe-area-inset-top,0px) + 14px) 16px calc(max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) + 16px)}
+.shot-preview[hidden]{display:none}
+.shot-preview-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;
+  max-width:600px;width:100%;margin:0 auto}
+.shot-preview-head .t{font-size:19px;font-weight:800}
+.shot-preview-head .d{font-size:14px;color:#e8d5bd;margin-top:5px;line-height:1.55}
+.shot-preview-head .d b{color:#ffc39c}
+.shot-preview-x{flex:none;width:44px;height:44px;border-radius:50%;background:rgba(253,246,236,.14);
+  color:#fdf6ec;font-size:17px;display:grid;place-items:center}
+.shot-preview-imgwrap{flex:1;min-height:0;display:grid;place-items:center;padding:16px 0;
+  max-width:600px;width:100%;margin:0 auto}
+.shot-preview-imgwrap img{max-width:100%;max-height:100%;object-fit:contain;border-radius:18px;
+  box-shadow:0 18px 50px rgba(0,0,0,.5);
+  -webkit-touch-callout:default;user-select:auto;-webkit-user-select:auto;
+  animation:shotImgIn .42s cubic-bezier(.2,1.3,.4,1) both}
+@keyframes shotImgIn{from{transform:scale(.94) translateY(14px)}
+  to{transform:scale(1) translateY(0)}}
+.shot-preview-actions{display:flex;gap:10px;max-width:600px;width:100%;margin:0 auto}
+.shot-preview-actions .btn-main{background:#f2e7d8;color:#33261b}
+.shot-preview-actions .btn-ghost{background:rgba(253,246,236,.12);border-color:rgba(253,246,236,.25);color:#fdf6ec}
+
+/* 首次引导：开屏后三步，可跳过，看完/跳过后不再自动出现 */
+.onboard{position:fixed;inset:0;z-index:95;background:rgba(43,30,20,.5);
+  display:flex;align-items:flex-end;justify-content:center;
+  opacity:0;transition:opacity .3s ease}
+.onboard[hidden]{display:none}
+.onboard.on{opacity:1}
+.onboard-card{width:100%;max-width:600px;background:var(--card);color:var(--ink);
+  border-radius:30px 30px 0 0;box-shadow:0 -14px 44px rgba(61,42,28,.3);
+  padding:14px 22px calc(max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) + 22px);
+  transform:translateY(105%);transition:transform .45s cubic-bezier(.3,1.08,.36,1);
+  max-height:92dvh;overflow-y:auto}
+.onboard.on .onboard-card{transform:translateY(0)}
+.onboard-top{display:flex;align-items:center;justify-content:space-between;min-height:44px}
+.onboard-dots{display:flex;gap:7px}
+.onboard-dots i{width:8px;height:8px;border-radius:99px;background:var(--line2);
+  transition:width .3s ease,background .3s ease}
+.onboard-dots i.cur{width:24px;background:var(--peach)}
+.onboard-skip{color:var(--ink3);font-size:14.5px;font-weight:700;padding:10px 4px 10px 16px;min-height:44px}
+.onboard-viewport{overflow:hidden}
+.onboard-track{display:flex;transition:transform .45s cubic-bezier(.3,1.05,.36,1)}
+.onboard-step{flex:0 0 100%;min-width:0;padding:2px 2px 0}
+.onboard-visual{height:168px;border-radius:22px;background:var(--card2);
+  border:1px solid var(--line);display:grid;place-items:center;overflow:hidden;position:relative}
+.onboard-step h2{font-size:23px;margin:20px 0 8px;line-height:1.35}
+.onboard-step p{margin:0;color:var(--ink2);font-size:15px;line-height:1.75}
+.onboard-step p b{color:var(--ink)}
+.onboard-actions{display:flex;gap:10px;margin-top:24px}
+.onboard-actions .btn-ghost{min-width:96px}
+.onboard-actions .btn-ghost[hidden]{display:none}
+/* 引导配图：纯 CSS 小演示，和日历同一套便签语言 */
+.ob-phone{width:96px;padding:14px 10px 12px;background:var(--card);border-radius:18px;
+  box-shadow:var(--shadow);text-align:center;transform:rotate(-3deg);position:relative}
+.ob-phone::before{content:"";position:absolute;top:-9px;left:50%;width:44px;height:16px;
+  transform:translateX(-50%) rotate(-2deg);background:var(--peach-bg);opacity:.9;border-radius:3px}
+.ob-phone .d{font-size:30px;font-weight:800;line-height:1.15}
+.ob-flow{display:flex;align-items:center;gap:14px}
+.ob-flow .arr{color:var(--peach-ink);font-size:24px;font-weight:800;animation:obNudge 1.1s ease-in-out infinite}
+@keyframes obNudge{0%,100%{transform:translateX(0)}50%{transform:translateX(5px)}}
+.ob-share{width:58px;height:58px;border-radius:17px;background:var(--peach-bg);color:var(--peach-ink);
+  display:grid;place-items:center}
+.ob-share small{display:block;font-size:10.5px;font-weight:800;margin-top:1px}
+.ob-days{display:grid;grid-template-columns:repeat(4,54px);gap:8px}
+.ob-day{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:7px 2px 6px;
+  text-align:center;font-weight:800;font-size:16px;position:relative}
+.ob-day .cap{display:inline-block;margin-top:3px}
+.ob-day.tap{outline:2.5px solid var(--peach);outline-offset:-2.5px}
+.ob-day.tap::after{content:"";position:absolute;inset:-9px;border-radius:20px;
+  border:2.5px solid var(--peach);opacity:0;animation:obTap 1.6s ease-out infinite}
+@keyframes obTap{0%{transform:scale(.82);opacity:.85}70%,100%{transform:scale(1.12);opacity:0}}
+.ob-shot{width:118px;background:var(--card);border-radius:14px;box-shadow:var(--shadow);
+  padding:10px 12px;transform:rotate(-2deg);position:relative}
+.ob-shot .bar{height:7px;border-radius:99px;background:var(--line2);margin:6px 0}
+.ob-shot .bar.short{width:58%}
+.ob-shot .cap{display:inline-block}
+.ob-press{position:absolute;right:-16px;bottom:-14px;width:46px;height:46px;border-radius:50%;
+  background:var(--peach);color:#fff;display:grid;place-items:center;font-size:12px;font-weight:800;
+  box-shadow:0 8px 20px rgba(180,100,50,.4);animation:obPress 1.6s ease-in-out infinite}
+@keyframes obPress{0%,100%{transform:scale(1)}45%{transform:scale(.86)}}
+/* 截图成功引导：成功标记 + 两步说明 + 箭头指图片 + 图上长按徽标 */
+.shot-ok{display:flex;align-items:center;gap:10px}
+.shot-ok-badge{flex:none;width:34px;height:34px;border-radius:50%;background:#5d9b82;color:#fff;
+  display:grid;place-items:center;animation:shotOkPop .5s cubic-bezier(.2,1.6,.4,1) both}
+@keyframes shotOkPop{from{transform:scale(.3)}to{transform:scale(1)}}
+.shot-steps{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px}
+.shot-step{display:inline-flex;align-items:center;gap:6px;background:rgba(253,246,236,.13);
+  border:1px solid rgba(253,246,236,.22);border-radius:999px;padding:6px 11px 6px 7px;
+  font-size:12.5px;font-weight:700;color:#fdf6ec;white-space:nowrap;
+  transition:background .25s ease,transform .25s ease}
+.shot-step i{flex:none;width:21px;height:21px;border-radius:50%;background:#f0a173;color:#33261b;
+  display:grid;place-items:center;font-size:12px;font-weight:800;font-style:normal}
+.shot-step.hot{background:#f0a173;color:#33261b;transform:scale(1.06)}
+.shot-step.hot i{background:#33261b;color:#ffc39c}
+.shot-steps .arr{color:#f0a173;font-weight:800}
+.shot-arrow{display:grid;place-items:center;padding-top:8px;color:#f0a173;
+  animation:shotArrowBounce 1.05s ease-in-out infinite}
+@keyframes shotArrowBounce{0%,100%{transform:translateY(0)}50%{transform:translateY(7px)}}
+.shot-preview-imgwrap{position:relative}
+.shot-press-badge{position:absolute;left:50%;bottom:30px;transform:translateX(-50%);
+  pointer-events:none;display:inline-flex;align-items:center;gap:8px;white-space:nowrap;
+  background:rgba(24,17,12,.82);color:#fdf6ec;font-size:13.5px;font-weight:800;
+  padding:10px 17px;border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.4);
+  animation:shotBadgeIn .5s cubic-bezier(.2,1.4,.4,1) .35s both}
+.shot-press-badge::before{content:"";width:9px;height:9px;border-radius:50%;background:#f0a173;
+  animation:shotDotPulse 1.2s ease-in-out infinite}
+@keyframes shotBadgeIn{from{opacity:0;transform:translate(-50%,12px) scale(.9)}
+  to{opacity:1;transform:translate(-50%,0) scale(1)}}
+@keyframes shotDotPulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.55);opacity:.55}}
+
+/* toast */
+.toast{position:fixed;left:50%;bottom:calc(max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) + 26px);
+  transform:translate(-50%,18px) scale(.94);background:var(--dark);color:var(--dark-ink);font-size:14.5px;font-weight:700;
+  padding:13px 22px;border-radius:999px;opacity:0;pointer-events:none;z-index:90;
+  transition:transform .38s cubic-bezier(.34,1.45,.64,1),opacity .22s ease;
+  box-shadow:0 12px 32px rgba(0,0,0,.28);max-width:88vw;text-align:center}
+.toast.on{opacity:1;transform:translate(-50%,0) scale(1)}
+.toast.act{pointer-events:auto}
+.toast button{margin-left:12px;color:inherit;font-weight:800;padding:4px 2px;
+  text-decoration:underline;text-underline-offset:3px}
+/* 加载界面：停留约1.6秒完整播放蜡笔圈，再淡出；轻点可跳过 */
+.splash{position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:28px;cursor:pointer;
+  animation:splashOut .42s ease 1.6s forwards}
+.splash.skip{animation:none;opacity:0;visibility:hidden;transition:opacity .25s ease,visibility .25s}
+@keyframes splashOut{to{opacity:0;visibility:hidden}}
+.splash-note{position:relative;width:134px;padding:20px 10px 17px;background:var(--card);
+  border-radius:20px;box-shadow:var(--shadow);text-align:center;transform:rotate(-3deg);
+  animation:noteIn .55s cubic-bezier(.2,1.4,.4,1) both}
+@keyframes noteIn{from{opacity:0;transform:rotate(-9deg) scale(.7) translateY(18px)}
+  to{opacity:1;transform:rotate(-3deg) scale(1) translateY(0)}}
+.splash-note::before{content:"";position:absolute;top:-11px;left:50%;width:56px;height:21px;
+  transform:translateX(-50%) rotate(-2deg);background:var(--peach-bg);opacity:.85;border-radius:3px}
+.splash-note .d{font-size:40px;font-weight:800;line-height:1.15}
+.splash-note .cap{display:inline-block;margin-top:6px;font-size:13px;padding:2px 11px;
+  animation:capPop .45s cubic-bezier(.2,1.6,.4,1) both}
+.splash-note .cap.hui{animation-delay:.78s;--tilt:-1.2deg}
+.splash-note .cap.jian{animation-delay:.98s;--tilt:.8deg}
+@keyframes capPop{from{opacity:0;transform:rotate(var(--tilt,0deg)) scale(.4) translateY(8px)}
+  to{opacity:1;transform:rotate(var(--tilt,0deg)) scale(1) translateY(0)}}
+.splash-ring{position:absolute;inset:-8px -6px;width:calc(100% + 12px);height:calc(100% + 16px);overflow:visible}
+.splash-ring path{fill:none;stroke:var(--ring);stroke-width:2.6;stroke-linecap:round;opacity:.55;
+  stroke-dasharray:100;stroke-dashoffset:100;animation:drawRing 1s ease-in-out .3s forwards}
+@keyframes drawRing{to{stroke-dashoffset:0}}
+.splash h2{font-size:30px;margin:0;font-weight:800;letter-spacing:4px;animation:riseIn .5s ease .45s both}
+.splash p{margin:-16px 0 0;color:var(--ink2);font-size:14px;animation:riseIn .5s ease .65s both}
+@keyframes riseIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+.splash .skip-hint{position:absolute;left:0;right:0;bottom:calc(max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) + 34px);
+  text-align:center;color:var(--ink3);font-size:12.5px;animation:riseIn .5s ease 1.05s both}
+@media (prefers-reduced-motion:reduce){.splash{animation:splashOut .01s ease .4s forwards!important}
+  .splash-note .cap,.splash h2,.splash p,.splash .skip-hint{animation-delay:0s}}
+@media (max-width:380px){
+  h1,.title-text{font-size:30px}.day{min-height:80px}.day .num{font-size:17.5px}
+  .cap{font-size:10.5px;padding:1px 6px}.note{font-size:10px}
+}
+</style>
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon-180.png">
+</head>
+<body>
+<div class="splash" id="splash" aria-hidden="true">
+  <div class="splash-note">
+    <svg class="splash-ring" viewBox="0 0 100 100" preserveAspectRatio="none">
+      <path pathLength="100" d="M50,4 C77,2 96,17 97,45 C98,73 83,96 52,97 C24,98 4,83 3,53 C2,25 19,5 43,4"/>
+    </svg>
+    <div class="d" id="splashDay">30</div>
+    <span class="cap hui">慧全</span><br>
+    <span class="cap jian">兼早</span>
+  </div>
+  <h2>排班日历</h2>
+  <p>正在打开你的排班…</p>
+  <div class="skip-hint">轻点任意处跳过</div>
+</div>
+<script>
+document.getElementById("splashDay").textContent=new Date().getDate();
+(function(){
+  var s=document.getElementById("splash"),gone=false;
+  function dismiss(){
+    if(gone||!s)return;gone=true;
+    s.classList.add("skip");
+    setTimeout(function(){if(s.parentNode)s.remove()},280);
+  }
+  s.addEventListener("click",dismiss);
+  setTimeout(function(){if(s.parentNode)s.remove()},2150);
+})();
+/* 启动看门狗：万一主脚本没跑起来（网络慢、脚本出错），别让桌面图标打开后
+   一直白屏没反应——给出明确提示和重新加载按钮（独立模式没有地址栏可刷新） */
+window.__paiBanBootError=false;
+window.addEventListener("error",function(){
+  if(!window.__paiBanBooted)window.__paiBanBootError=true;
+});
+(function(){
+  function booted(){
+    var g=document.getElementById("grid");
+    return !!(window.__paiBanBooted&&g&&g.children.length);
+  }
+  function showRetry(){
+    if(booted()||document.getElementById("bootRetry"))return;
+    var s=document.getElementById("splash");
+    if(s&&s.parentNode)s.remove();
+    var dark=window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches;
+    var box=document.createElement("div");
+    box.id="bootRetry";
+    box.setAttribute("style","position:fixed;inset:0;z-index:200;display:flex;"+
+      "flex-direction:column;align-items:center;justify-content:center;gap:14px;"+
+      "padding:32px;text-align:center;background:"+(dark?"#211a15":"#faf2e8")+
+      ";color:"+(dark?"#f2e7d8":"#3d2f26")+
+      ";font-family:-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif");
+    box.innerHTML='<div style="font-size:21px;font-weight:800">日历没加载出来</div>'+
+      '<div style="font-size:14.5px;line-height:1.7;opacity:.75;max-width:300px">'+
+      '多半是网络慢或没连上。换个网络（或开关一下 Wi-Fi）再点重新加载；'+
+      '记录都存在手机里，不会丢。</div>'+
+      '<button type="button" style="margin-top:6px;height:52px;padding:0 34px;'+
+      'border:0;border-radius:16px;font-size:16.5px;font-weight:800;cursor:pointer;'+
+      'background:'+(dark?"#f2e7d8":"#3d2f26")+';color:'+(dark?"#33261b":"#fdf6ec")+
+      '">重新加载</button>';
+    box.querySelector("button").addEventListener("click",function(){
+      location.reload();
+    });
+    document.body.appendChild(box);
+  }
+  setTimeout(function(){if(window.__paiBanBootError)showRetry()},2600);
+  setTimeout(showRetry,8000);
+})();
+</script>
+
+<div class="wrap">
+  <header>
+    <div class="head">
+      <button class="title-btn" id="titleBtn" aria-haspopup="dialog" aria-label="选择年月">
+        <span class="title-text" id="title">排班日历</span>
+        <span class="title-chev" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"/></svg></span>
+      </button>
+      <nav class="nav" aria-label="切换月份">
+        <button id="prevBtn" aria-label="上个月">‹</button>
+        <button id="nextBtn" aria-label="下个月">›</button>
+      </nav>
+    </div>
+    <div class="sub"><span id="subline"></span><span class="saved-pill" id="savedPill">已存本机</span></div>
+    <button class="today-btn" id="todayBtn" hidden>回到今天</button>
+  </header>
+
+  <section class="guide" id="guide" hidden>
+    <button class="x" id="guideX" aria-label="关闭引导">✕</button>
+    <h2>装到桌面，像 App 一样用</h2>
+    <ol>
+      <li>用 <b>Safari</b> 打开这一页，点底部<b>分享</b>
+        <span class="share-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v13M7 8l5-5 5 5"/><path d="M5 13v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/></svg></span>
+        按钮</li>
+      <li>往下滑，选 <b>「添加到主屏幕」</b> → 添加</li>
+      <li>以后点桌面图标打开，<b>不用登录、秒开</b>，记录都存在这台手机里</li>
+      <li><b>先添加、再开始记</b>：Safari 页面里记的和桌面图标里记的是分开存的，记完再添加会看不到</li>
+      <li>添加后<b>第一次点图标打开需要联网</b>，等日历完全打开再关；<b>加载完这一遍就缓存好了，以后打开不用再等、没网也能进</b></li>
+      <li>桌面上<b>已有旧图标的，先删掉再按上面重新添加</b>：旧图标指向旧地址，走不了本地缓存</li>
+    </ol>
+  </section>
+
+  <section class="cal-card" id="calCard" aria-label="月历">
+    <div class="week"><span>周一</span><span>周二</span><span>周三</span><span>周四</span><span>周五</span><span class="we">周六</span><span class="we">周日</span></div>
+    <div class="grid" id="grid"></div>
+  </section>
+
+  <section class="card" aria-label="本月汇总">
+    <div class="sum-head">
+      <h2 id="sumTitle">汇总<span class="hint">本月辛苦啦</span></h2>
+      <button class="shot-btn" id="shotBtn" aria-label="把当月日历和汇总生成图片保存或分享">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="14" r="3.6"/></svg>
+        <span id="shotLabel">截图本月</span>
+      </button>
+    </div>
+    <div id="sumBody"></div>
+    <div class="sum-foot" id="sumFoot"></div>
+  </section>
+
+  <button class="year-btn" id="yearBtn" aria-haspopup="dialog" aria-label="查看全年汇总">
+    <span class="ico" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 20v-7M12 20V5M19 20v-11"/></svg></span>
+    <span>
+      <span class="t">全年汇总</span>
+      <span class="d" id="yearBtnDesc" style="display:block"></span>
+    </span>
+    <span class="chev" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span>
+  </button>
+
+  <footer class="legend">
+    <span class="dot hui"></span>慧（我）<span class="dot jian"></span>兼职<span class="hui-dot-ico"></span>小点＝慧上班<br>
+    早＝早班　中＝中班　全＝全天　休＝休息
+    <div class="foot-btns">
+      <button id="backupBtn">备份与设置</button>
+      <button id="helpBtn">使用说明</button>
+    </div>
+  </footer>
+</div>
+
+<div class="mask" id="mask"></div>
+
+<!-- 记班弹层 -->
+<section class="sheet" id="editSheet" tabindex="-1" inert role="dialog" aria-modal="true" aria-labelledby="editTitle">
+  <div class="grab"></div>
+  <h2 id="editTitle"></h2>
+  <div class="sub2" id="editSub"></div>
+  <div class="role-label"><span class="dot hui"></span>慧（我）</div>
+  <div class="seg" id="segHui"></div>
+  <div class="prefill-hint" id="prefillHint">已按上次班型预选，确认后点保存</div>
+  <div class="role-label"><span class="dot jian"></span>兼职</div>
+  <div class="seg" id="segJian"></div>
+  <div class="role-label">备注</div>
+  <input class="note-input" id="noteInput" type="text" maxlength="40" placeholder="比如：代萌中班、活动…" autocomplete="off">
+  <div class="chips" id="noteChips"></div>
+  <div class="sheet-actions">
+    <button class="btn-ghost btn-danger" id="clearDayBtn">清除这天</button>
+    <button class="btn-main" id="saveDayBtn">保存</button>
+  </div>
+</section>
+
+<!-- 备份与设置弹层 -->
+<section class="sheet" id="backupSheet" tabindex="-1" inert role="dialog" aria-modal="true" aria-labelledby="backupTitle">
+  <div class="grab"></div>
+  <h2 id="backupTitle">备份与设置</h2>
+  <div class="sub2" id="dataStatus"></div>
+
+  <div class="set-row">
+    <div><div class="t">离线缓存（桌面图标秒开）</div><div class="d" id="swStatusDetail"></div></div>
+    <button class="set-btn" id="swRetryBtn">重新尝试</button>
+  </div>
+
+  <div class="sec-title">数据备份（防误删）</div>
+  <div class="set-row">
+    <div><div class="t">导出备份文件</div><div class="d">把全部记录存成一个文件，建议存到「文件」或发给自己一份。换手机也能导入恢复。</div></div>
+    <button class="set-btn" id="exportBtn">导出</button>
+  </div>
+  <div class="set-row">
+    <div><div class="t">导入备份</div><div class="d">选择之前导出的备份文件，恢复全部记录（导入前会自动留一份当前数据的快照）。</div></div>
+    <button class="set-btn" id="importBtn">导入</button>
+    <input type="file" id="importFile" accept=".json,application/json,text/plain" hidden>
+  </div>
+  <div class="set-row" style="display:block">
+    <div class="t" style="margin-bottom:8px">粘贴备份文本导入</div>
+    <textarea class="paste" id="pasteBox" placeholder="把备份文本粘贴到这里，再点下面的按钮"></textarea>
+    <div style="display:flex;gap:9px;margin-top:9px">
+      <button class="set-btn" id="copyBtn" style="flex:1">复制当前备份文本</button>
+      <button class="set-btn" id="pasteImportBtn" style="flex:1">从文本导入</button>
+    </div>
+  </div>
+  <div class="sec-title">自动备份快照（本机保留最近 7 份）</div>
+  <div id="snapList"></div>
+
+  <div class="sec-title">设置</div>
+  <div class="set-row">
+    <div><div class="t">外观</div><div class="d">跟随系统，或固定浅色 / 深色</div></div>
+    <div class="theme-seg" id="themeSeg">
+      <button data-theme="auto">跟随</button><button data-theme="light">浅色</button><button data-theme="dark">深色</button>
+    </div>
+  </div>
+  <div class="set-row">
+    <div><div class="t">慧上班小点颜色</div><div class="d">慧上班那天，日期旁的小点</div></div>
+    <div class="swatches" id="ringSwatches">
+      <button data-ring="#e8875a" style="background:#e8875a" aria-label="桃橙"></button>
+      <button data-ring="#5d9b82" style="background:#5d9b82" aria-label="雾绿"></button>
+      <button data-ring="#c25e4e" style="background:#c25e4e" aria-label="砖红"></button>
+      <button data-ring="#7a8ba8" style="background:#7a8ba8" aria-label="雾蓝"></button>
+    </div>
+  </div>
+  <div class="set-row">
+    <div><div class="t">日历上显示备注</div><div class="d">关掉后格子里只显示班型，备注仍在记录里</div></div>
+    <button class="switch on" id="noteSwitch" role="switch" aria-checked="true" aria-label="显示备注"></button>
+  </div>
+
+  <div class="set-row">
+    <div><div class="t">新手引导</div><div class="d">装到桌面、记班、截图保存，三步再看一遍</div></div>
+    <button class="set-btn" id="onboardReplayBtn">重新查看</button>
+  </div>
+
+  <div class="sec-title">危险区</div>
+  <div class="set-row">
+    <div><div class="t">清空全部记录</div><div class="d">清空前会自动留一份快照，可在上面恢复。</div></div>
+    <button class="set-btn btn-danger" id="wipeBtn">清空</button>
+  </div>
+  <div class="sheet-actions"><button class="btn-main" data-close>完成</button></div>
+</section>
+
+<!-- 选月份弹层 -->
+<section class="sheet" id="pickerSheet" tabindex="-1" inert role="dialog" aria-modal="true" aria-labelledby="pickerTitle">
+  <div class="grab"></div>
+  <div class="picker-head">
+    <div>
+      <h2 id="pickerTitle">选择月份</h2>
+      <div class="picker-year" id="pickerYear"></div>
+    </div>
+    <div class="picker-nav">
+      <button id="pickerPrevYear" aria-label="上一年">‹</button>
+      <button id="pickerNextYear" aria-label="下一年">›</button>
+    </div>
+  </div>
+  <div class="picker-months" id="pickerMonths"></div>
+  <button class="picker-today" id="pickerToday">回到本月</button>
+</section>
+
+<!-- 全年汇总弹层 -->
+<section class="sheet" id="yearSheet" tabindex="-1" inert role="dialog" aria-modal="true" aria-labelledby="yearSheetTitle">
+  <div class="grab"></div>
+  <div class="picker-head">
+    <div>
+      <h2 id="yearSheetTitle">全年汇总</h2>
+      <div class="picker-year" id="yearSheetYear"></div>
+    </div>
+    <div class="picker-nav">
+      <button id="yearPrev" aria-label="上一年">‹</button>
+      <button id="yearNext" aria-label="下一年">›</button>
+    </div>
+  </div>
+  <div id="yearSheetBody"></div>
+</section>
+
+<!-- 使用说明弹层 -->
+<section class="sheet" id="helpSheet" tabindex="-1" inert role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+  <div class="grab"></div>
+  <h2 id="helpTitle">使用说明</h2>
+  <div class="sub2">不用登录，不联网，打开就能记。</div>
+  <ol class="help-list">
+    <li><b>点日期</b>：给慧和兼职选早班 / 中班 / 全天 / 休息，写备注，点保存。</li>
+    <li><b>长按日期</b>：一键按上次的班型速记，再长按一次可撤销。</li>
+    <li><b>左右滑</b>日历切换月份（跟手滑，松手回弹）；<b>点左上角年月</b>可直接选年份和月份；点<b>「全年汇总」</b>可看全年每月和总计，点任意月份跳到该月。</li>
+    <li><b>截图本月</b>：当月记完了，点汇总卡右上角「截图本月」，会全屏打开当月日历+汇总的高清图，<b>长按图片选「存储到照片」</b>就存进相册了；也可以点预览下方的「分享」发给别人。</li>
+    <li><b>装到桌面</b>：Safari 点分享 →「添加到主屏幕」，以后点图标打开，和 App 一样。第一次从图标打开需要联网，等日历完全打开再关；加载完这一遍就缓存到手机了，以后打开直接进、不用等，没网也能用（联网时会在后台悄悄更新到新版）。可在「备份与设置」顶部看离线缓存是否已就绪。</li>
+    <li><b>桌面图标打开空白/加载不出来</b>：多半是旧图标指向旧地址、走不了本地缓存。删掉旧图标，用 Safari 打开链接、等日历完全打开，再重新「添加到主屏幕」；第一次从新图标打开需要联网加载一遍，之后就缓存好了、秒开。还不行就换个网络再点页面上的「重新加载」。</li>
+    <li><b>数据在哪</b>：全部存在这台手机里（双份保存），关掉页面、重启手机都不会丢，也不用等加载。</li>
+    <li><b>先装桌面再记</b>：Safari 页面和桌面图标的记录是分开存的。已经在 Safari 里记了的，先导出备份，装好图标后再导入。</li>
+    <li><b>防误删</b>：如果手动清除了 Safari 的网站数据、或删掉桌面图标，记录会被删。建议偶尔到「备份与设置」导出一份备份存到「文件」或发给自己，万一误删可导入恢复。</li>
+  </ol>
+  <div class="sheet-actions"><button class="btn-main" data-close>知道了</button></div>
+</section>
+
+<div class="shot-preview" id="shotPreview" hidden role="dialog" aria-modal="true" aria-labelledby="shotPreviewTitle">
+  <div class="shot-preview-head">
+    <div>
+      <div class="shot-ok">
+        <span class="shot-ok-badge" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.5l5 5L19.5 6.5"/></svg></span>
+        <div class="t" id="shotPreviewTitle">截图生成好了</div>
+      </div>
+      <div class="shot-steps" aria-label="保存到相册的方法">
+        <span class="shot-step" id="shotStep1"><i>1</i>长按下面这张图</span>
+        <span class="arr" aria-hidden="true">→</span>
+        <span class="shot-step" id="shotStep2"><i>2</i>选「存储到照片」</span>
+      </div>
+      <div class="d" id="shotPreviewHint">这样就存进相册了；也可以点下面「分享」发给别人。</div>
+    </div>
+    <button class="shot-preview-x" id="shotPreviewClose" aria-label="关闭预览">✕</button>
+  </div>
+  <div class="shot-arrow" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v16M5 13l7 7 7-7"/></svg></div>
+  <div class="shot-preview-imgwrap">
+    <img id="shotPreviewImg" alt="当月排班日历和汇总截图，长按可保存到相册">
+    <span class="shot-press-badge" id="shotPressBadge">长按这张图保存到相册</span>
+  </div>
+  <div class="shot-preview-actions">
+    <button class="btn-main" id="shotShareBtn">分享</button>
+    <button class="btn-ghost" id="shotDownloadBtn">下载图片</button>
+  </div>
+</div>
+
+<div class="onboard" id="onboard" hidden role="dialog" aria-modal="true" aria-labelledby="onboardTitle">
+  <div class="onboard-card" id="onboardCard">
+    <div class="onboard-top">
+      <div class="onboard-dots" id="onboardDots" aria-hidden="true"><i></i><i></i><i></i></div>
+      <button class="onboard-skip" id="onboardSkip">跳过</button>
+    </div>
+    <div class="onboard-viewport">
+      <div class="onboard-track" id="onboardTrack">
+        <section class="onboard-step">
+          <div class="onboard-visual" aria-hidden="true">
+            <div class="ob-flow">
+              <div class="ob-share"><span><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v13M7 8l5-5 5 5"/><path d="M5 13v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/></svg><small>分享</small></span></div>
+              <span class="arr">→</span>
+              <div class="ob-phone"><div class="d" id="obDay">30</div><span class="cap hui">慧全</span></div>
+            </div>
+          </div>
+          <h2 id="onboardTitle">先装到桌面，像 App 一样打开</h2>
+          <p id="obStep1Text">在 Safari 里点底部<b>分享</b>按钮，往下滑选<b>「添加到主屏幕」</b>。以后点桌面图标就能打开，<b>不用登录、秒开</b>，没网也能记。先添加、再开始记，记录都存在这台手机里。</p>
+        </section>
+        <section class="onboard-step">
+          <div class="onboard-visual" aria-hidden="true">
+            <div class="ob-days">
+              <div class="ob-day">28</div>
+              <div class="ob-day">29<br><span class="cap jian">兼早</span></div>
+              <div class="ob-day tap">30<br><span class="cap hui">慧全</span></div>
+              <div class="ob-day">31</div>
+            </div>
+          </div>
+          <h2>点日期记班，长按速记</h2>
+          <p><b>点任意日期</b>，给慧和兼职选早班 / 中班 / 全天 / 休息，再写备注。记过一次之后，<b>长按日期</b>就能一键按上次的班型速记，再长按一次撤销。左右滑换月份，点左上角年月直接选月。</p>
+        </section>
+        <section class="onboard-step">
+          <div class="onboard-visual" aria-hidden="true">
+            <div class="ob-shot">
+              <span class="cap hui">慧全</span> <span class="cap jian">兼早</span>
+              <div class="bar"></div><div class="bar short"></div><div class="bar"></div>
+              <span class="ob-press">长按</span>
+            </div>
+          </div>
+          <h2>月底截图，存进相册</h2>
+          <p>当月记完了，点汇总卡右上角<b>「截图本月」</b>，会生成一张当月日历加汇总的高清图。<b>长按图片，选「存储到照片」</b>，就存进相册了；也可以点分享发给别人。</p>
+        </section>
+      </div>
+    </div>
+    <div class="onboard-actions">
+      <button class="btn-ghost" id="onboardPrev" hidden>上一步</button>
+      <button class="btn-main" id="onboardNext">下一步</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+(function(){
+"use strict";
+var LS_KEY="paiBanLocal.v1", SNAP_KEY="paiBanLocal.snaps.v1";
+var SHIFTS={early:"早",mid:"中",full:"全",rest:"休"};
+var SHIFT_NAMES={early:"早班",mid:"中班",full:"全天",rest:"休息"};
+var WORK={early:1,mid:1,full:1};
+var WEEK=["周日","周一","周二","周三","周四","周五","周六"];
+
+function $(id){return document.getElementById(id)}
+function pad(n){return (n<10?"0":"")+n}
+function keyOf(y,m,d){return y+"-"+pad(m+1)+"-"+pad(d)}
+function todayKey(){var t=new Date();return keyOf(t.getFullYear(),t.getMonth(),t.getDate())}
+function esc(s){return String(s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
+
+/* ---------- 状态 ---------- */
+function blankState(){
+  return {version:1,updatedAt:0,entries:{},
+    settings:{theme:"auto",ring:"#e8875a",showNotes:true},
+    lastCombo:null,guideDismissed:false,onboardDone:false};
+}
+var state=blankState();
+
+function sanitize(raw){
+  if(!raw||typeof raw!=="object")return null;
+  var s=blankState();
+  s.updatedAt=+raw.updatedAt||0;
+  if(raw.entries&&typeof raw.entries==="object"){
+    Object.keys(raw.entries).forEach(function(k){
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(k))return;
+      var e=raw.entries[k]||{},o={};
+      if(SHIFTS[e.hui])o.hui=e.hui;
+      if(SHIFTS[e.jian])o.jian=e.jian;
+      if(typeof e.note==="string"&&e.note.trim())o.note=e.note.trim().slice(0,40);
+      if(o.hui||o.jian||o.note)s.entries[k]=o;
+    });
+  }
+  if(raw.settings){
+    if(["auto","light","dark"].indexOf(raw.settings.theme)>=0)s.settings.theme=raw.settings.theme;
+    if(/^#[0-9a-fA-F]{6}$/.test(raw.settings.ring||""))s.settings.ring=raw.settings.ring;
+    s.settings.showNotes=raw.settings.showNotes!==false;
+  }
+  if(raw.lastCombo&&(SHIFTS[raw.lastCombo.hui]||SHIFTS[raw.lastCombo.jian]))
+    s.lastCombo={hui:SHIFTS[raw.lastCombo.hui]?raw.lastCombo.hui:null,
+                 jian:SHIFTS[raw.lastCombo.jian]?raw.lastCombo.jian:null};
+  s.guideDismissed=!!raw.guideDismissed;
+  s.onboardDone=!!raw.onboardDone;
+  return s;
+}
+
+/* ---------- 双存：localStorage 同步 + IndexedDB ---------- */
+function lsRead(){try{var v=localStorage.getItem(LS_KEY);return v?sanitize(JSON.parse(v)):null}catch(e){return null}}
+var lsOk=true;
+function lsWrite(){try{localStorage.setItem(LS_KEY,JSON.stringify(state));lsOk=true;return true}
+  catch(e){lsOk=false;return false}}
+function updateSavedPill(){var p=$("savedPill"),ok=lsOk||!!idb;
+  p.textContent=ok?"已存本机":"保存失败，请导出备份";
+  p.classList.toggle("warn",!ok)}
+var idb=null;
+function idbOpen(cb){
+  if(!window.indexedDB)return cb(null);
+  try{
+    var req=indexedDB.open("paiBanLocalDB",1);
+    req.onupgradeneeded=function(){req.result.createObjectStore("kv")};
+    req.onsuccess=function(){idb=req.result;cb(idb)};
+    req.onerror=function(){cb(null)};
+  }catch(e){cb(null)}
+}
+function idbWrite(){
+  if(!idb)return;
+  try{idb.transaction("kv","readwrite").objectStore("kv").put(JSON.stringify(state),"state")}catch(e){}
+}
+function idbRead(cb){
+  if(!idb)return cb(null);
+  try{
+    var r=idb.transaction("kv","readonly").objectStore("kv").get("state");
+    r.onsuccess=function(){try{cb(r.result?sanitize(JSON.parse(r.result)):null)}catch(e){cb(null)}};
+    r.onerror=function(){cb(null)};
+  }catch(e){cb(null)}
+}
+var persistAsked=false;
+function persist(){
+  state.updatedAt=Date.now();
+  lsWrite();idbWrite();autoSnapshot();updateSavedPill();
+  if(!persistAsked&&navigator.storage&&navigator.storage.persist){
+    persistAsked=true;navigator.storage.persist().catch(function(){});
+  }
+}
+
+/* 自动快照：每天一份 + 操作前一份，最多 7 份 */
+function readSnaps(){try{return JSON.parse(localStorage.getItem(SNAP_KEY)||"[]")}catch(e){return[]}}
+function writeSnaps(a){try{localStorage.setItem(SNAP_KEY,JSON.stringify(a.slice(0,7)))}catch(e){}}
+function snapshot(label){
+  var snaps=readSnaps();
+  snaps.unshift({at:Date.now(),label:label,count:Object.keys(state.entries).length,
+                 data:JSON.stringify(state)});
+  writeSnaps(snaps);
+}
+function autoSnapshot(){
+  var snaps=readSnaps(),today=todayKey(),found=-1;
+  for(var i=0;i<snaps.length;i++)if(snaps[i].day===today){found=i;break}
+  var snap={at:Date.now(),day:today,label:"自动备份",
+            count:Object.keys(state.entries).length,data:JSON.stringify(state)};
+  if(found>=0)snaps[found]=snap;else snaps.unshift(snap);
+  writeSnaps(snaps);
+}
+
+/* ---------- 视图状态 ---------- */
+var now=new Date();
+var viewY=now.getFullYear(),viewM=now.getMonth();
+var editKey=null,draft={hui:null,jian:null},editDirty=false;
+/* 离线缓存状态：pending 准备中 / ready 已缓存秒开 / failed 没装上 / unsupported 不支持 */
+var swCacheState="pending",swError="";
+function swStatusText(){
+  if(swCacheState==="ready")return "离线缓存已就绪，打开不用等网络";
+  if(swCacheState==="failed")return "离线缓存未生效，打开需要联网（记录不受影响）";
+  if(swCacheState==="unsupported")return "此浏览器不支持离线缓存，打开需要联网";
+  return "离线缓存准备中…";
+}
+function swDetailText(){
+  if(swCacheState==="ready")
+    return "全部资源已缓存到手机：桌面图标打开不用等网络，没网也能进，联网时后台更新。";
+  if(swCacheState==="failed")
+    return "未生效"+(swError?"（"+swError+"）":"")+
+      "。点「重新尝试」；还不行就确认是用 Safari 或桌面图标打开的。";
+  if(swCacheState==="unsupported")
+    return "此浏览器不支持离线缓存，请用 Safari 打开并添加到主屏幕。";
+  return "正在把日历缓存到手机，第一次需要联网稍等几秒…";
+}
+
+function applySettings(){
+  var t=state.settings.theme;
+  if(t==="auto")document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme",t);
+  document.documentElement.style.setProperty("--ring",state.settings.ring);
+}
+function entryCount(){return Object.keys(state.entries).length}
+
+function capHTML(role,shift){
+  if(!shift)return "";
+  var cls=shift==="rest"?"cap rest":"cap "+role;
+  return '<span class="'+cls+'">'+(role==="hui"?"慧":"兼")+SHIFTS[shift]+'</span>';
+}
+
+function render(){
+  applySettings();
+  var t=new Date(),tk=todayKey();
+  $("title").textContent=viewY+"年"+(viewM+1)+"月";
+  $("subline").textContent="今天是"+(t.getMonth()+1)+"月"+t.getDate()+"日 · 点日期记班，长按速记";
+  $("todayBtn").hidden=(viewY===t.getFullYear()&&viewM===t.getMonth());
+  var standalone=window.navigator.standalone===true||
+    (window.matchMedia&&matchMedia("(display-mode: standalone)").matches);
+  $("guide").hidden=standalone||state.guideDismissed;
+
+  var first=new Date(viewY,viewM,1);
+  var startOffset=(first.getDay()+6)%7; /* 周一起 */
+  var daysInMonth=new Date(viewY,viewM+1,0).getDate();
+  var prevDays=new Date(viewY,viewM,0).getDate();
+  var cells=Math.ceil((startOffset+daysInMonth)/7)*7;
+  var html="";
+  for(var i=0;i<cells;i++){
+    var dNum=i-startOffset+1,y=viewY,m=viewM,other=false;
+    if(dNum<1){dNum=prevDays+dNum;m=viewM-1;other=true}
+    else if(dNum>daysInMonth){dNum=dNum-daysInMonth;m=viewM+1;other=true}
+    if(m<0){m=11;y--} if(m>11){m=0;y++}
+    var k=keyOf(y,m,dNum),e=state.entries[k]||{};
+    var dow=new Date(y,m,dNum).getDay();
+    var cls="day"+(other?" other":"")+(k===tk?" today":"")+((dow===0||dow===6)?" we":"");
+    var desc=(m+1)+"月"+dNum+"日"+(k===tk?"，今天":"")+
+      (e.hui?"，慧"+SHIFT_NAMES[e.hui]:"")+(e.jian?"，兼职"+SHIFT_NAMES[e.jian]:"")+
+      (e.note?"，备注："+e.note:"");
+    html+='<button class="'+cls+'" data-key="'+k+'" aria-label="'+esc(desc)+'">'+
+      '<span class="num">'+dNum+(WORK[e.hui]?'<i class="hui-dot"></i>':"")+'</span>'+
+      capHTML("hui",e.hui)+capHTML("jian",e.jian)+
+      (e.note&&state.settings.showNotes?'<span class="note">'+esc(e.note)+'</span>':"")+
+      '</button>';
+  }
+  $("grid").innerHTML=html;
+  renderSummary();renderYearBtn();
+  if(openSheetEl===$("yearSheet"))renderYearSheet(false);
+}
+
+function monthStats(y,m){
+  var s={hui:{early:0,mid:0,full:0,rest:0,work:0},jian:{early:0,mid:0,full:0,rest:0,work:0},
+         dai:0,recorded:0};
+  var prefix=y+"-"+pad(m+1)+"-";
+  Object.keys(state.entries).forEach(function(k){
+    if(k.indexOf(prefix)!==0)return;
+    var e=state.entries[k];s.recorded++;
+    ["hui","jian"].forEach(function(r){
+      if(e[r]){s[r][e[r]]++;if(WORK[e[r]])s[r].work++}
+    });
+    if(e.note&&e.note.indexOf("代")>=0)s.dai++;
+  });
+  return s;
+}
+function sumRow(role,name,st){
+  return '<div class="sum-row"><span class="dot '+role+'"></span><span class="who">'+name+'</span>'+
+    '<span class="big">'+st.work+'</span><span class="unit">天上班</span>'+
+    '<span class="detail">早'+st.early+' · 中'+st.mid+' · 全'+st.full+' · 休'+st.rest+'</span></div>';
+}
+function renderSummary(){
+  var s=monthStats(viewY,viewM);
+  $("sumTitle").innerHTML=(viewM+1)+'月汇总<span class="hint">本月辛苦啦</span>';
+  $("sumBody").innerHTML=sumRow("hui","慧",s.hui)+sumRow("jian","兼职",s.jian);
+  $("sumFoot").textContent="代班 "+s.dai+" 次　已记录 "+s.recorded+" 天";
+}
+function yearStats(y){
+  var months=[],tot={hui:0,jian:0,dai:0,recorded:0};
+  for(var m=0;m<12;m++){
+    var s=monthStats(y,m);months.push(s);
+    tot.hui+=s.hui.work;tot.jian+=s.jian.work;tot.dai+=s.dai;tot.recorded+=s.recorded;
+  }
+  return {months:months,tot:tot};
+}
+function renderYearBtn(){
+  var tot=yearStats(viewY).tot;
+  $("yearBtnDesc").textContent=viewY+"年 · 慧 "+tot.hui+" 天 · 兼职 "+tot.jian+
+    " 天 · 代班 "+tot.dai+" 次，点开看每月";
+}
+var sumY=viewY;
+function renderYearSheet(pop){
+  $("yearSheetYear").textContent=sumY+"年";
+  var ys=yearStats(sumY),tot=ys.tot,t=new Date();
+  var html='<div class="ys-total">'+
+    '<div class="cell"><div class="n">'+tot.hui+'<small> 天</small></div><div class="l">慧上班</div></div>'+
+    '<div class="cell"><div class="n">'+tot.jian+'<small> 天</small></div><div class="l">兼职上班</div></div>'+
+    '<div class="cell"><div class="n">'+tot.dai+'<small> 次</small></div><div class="l">代班</div></div></div>'+
+    '<div class="ys-recorded">全年已记录 '+tot.recorded+' 天 · 点月份跳到该月</div>'+
+    '<div class="ys-months" id="ysMonths">';
+  for(var m=0;m<12;m++){
+    var s=ys.months[m];
+    var cur=(sumY===t.getFullYear()&&m===t.getMonth());
+    var viewing=(sumY===viewY&&m===viewM);
+    html+='<button class="ys-month'+(pop?" pop-in":"")+'" data-month="'+m+'"'+
+      (pop?' style="animation-delay:'+(m*28)+'ms"':"")+
+      ' aria-label="'+sumY+'年'+(m+1)+'月，慧上班'+s.hui.work+'天，兼职上班'+s.jian.work+
+      '天，代班'+s.dai+'次'+(cur?"，本月":"")+'">'+
+      '<span class="m">'+(m+1)+'月</span>'+
+      (cur?'<span class="tag">本月</span>':(viewing?'<span class="tag viewing-tag">正在看</span>':""))+
+      '<span class="c">慧 <b>'+s.hui.work+'</b> 天 · 兼 <b>'+s.jian.work+'</b> 天 · 代班 <b>'+s.dai+'</b></span>'+
+      '<span class="chev" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span>'+
+      '</button>';
+  }
+  html+='</div>';
+  $("yearSheetBody").innerHTML=html;
+}
+
+/* ---------- toast ---------- */
+var toastTimer=null;
+function toast(msg,actionLabel,actionFn){
+  var el=$("toast");
+  el.innerHTML="<span>"+esc(msg)+"</span>"+
+    (actionLabel?'<button type="button">'+esc(actionLabel)+"</button>":"");
+  el.classList.add("on");el.classList.toggle("act",!!actionLabel);
+  if(actionLabel)el.querySelector("button").addEventListener("click",function(){
+    el.classList.remove("on");el.classList.remove("act");
+    clearTimeout(toastTimer);if(actionFn)actionFn();
+  });
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(function(){
+    el.classList.remove("on");el.classList.remove("act");
+  },actionLabel?5200:2200);
+}
+
+/* ---------- 弹层 ---------- */
+var openSheetEl=null,lastFocus=null;
+function openSheet(el){
+  if(!openSheetEl)lastFocus=document.activeElement;
+  closeSheets(true);
+  openSheetEl=el;el.inert=false;el.classList.add("on");$("mask").classList.add("on");
+  document.body.style.overflow="hidden";
+  try{el.focus({preventScroll:true})}catch(e){}
+}
+function closeSheets(keepMask){
+  ["editSheet","backupSheet","helpSheet","pickerSheet","yearSheet"].forEach(function(id){
+    var el=$(id);el.classList.remove("on");el.inert=true;
+  });
+  if(!keepMask){
+    $("mask").classList.remove("on");document.body.style.overflow="";
+    if(lastFocus&&document.contains(lastFocus)){
+      try{lastFocus.focus({preventScroll:true})}catch(e){}
+    }
+    lastFocus=null;
+  }
+  openSheetEl=null;
+}
+/* 用户主动关弹层：记班改过就自动保存，别让人白改；保存错了可撤销 */
+function dismissSheets(){
+  if(openSheetEl===$("editSheet")&&editDirty){
+    var k=editKey,prev=state.entries[k]?JSON.parse(JSON.stringify(state.entries[k])):null;
+    saveDay(false);
+    toast("已自动保存","撤销",function(){
+      if(prev)state.entries[k]=prev;else delete state.entries[k];
+      persist();render();toast("已撤销");
+    });
+  }
+  closeSheets();
+}
+$("mask").addEventListener("click",dismissSheets);
+document.addEventListener("keydown",function(e){if(e.key==="Escape")dismissSheets()});
+Array.prototype.forEach.call(document.querySelectorAll("[data-close]"),function(b){
+  b.addEventListener("click",dismissSheets);
+});
+/* 抓手下拉关闭 */
+Array.prototype.forEach.call(document.querySelectorAll(".sheet .grab"),function(grab){
+  var sheet=grab.parentNode,startY=null,dy=0;
+  grab.addEventListener("pointerdown",function(ev){
+    startY=ev.clientY;dy=0;sheet.classList.add("dragging");
+    try{grab.setPointerCapture(ev.pointerId)}catch(e){}
+  });
+  grab.addEventListener("pointermove",function(ev){
+    if(startY===null)return;
+    dy=Math.max(0,ev.clientY-startY);
+    sheet.style.transform="translateY("+dy+"px)";
+  });
+  function end(){
+    if(startY===null)return;
+    startY=null;sheet.classList.remove("dragging");
+    if(dy>80){
+      sheet.style.transform="translateY(105%)";dismissSheets();
+      setTimeout(function(){sheet.style.transform=""},380);
+    }else sheet.style.transform="";
+  }
+  grab.addEventListener("pointerup",end);
+  grab.addEventListener("pointercancel",end);
+});
+
+/* ---------- 记班编辑 ---------- */
+var SEG_OPTS=[["early","早班"],["mid","中班"],["full","全天"],["rest","休息"],[null,"无"]];
+function buildSeg(el,role){
+  el.innerHTML=SEG_OPTS.map(function(o){
+    return '<button data-v="'+(o[0]||"")+'">'+o[1]+'</button>';
+  }).join("");
+  Array.prototype.forEach.call(el.children,function(b){
+    b.addEventListener("click",function(){
+      draft[role]=b.getAttribute("data-v")||null;editDirty=true;
+      $("prefillHint").classList.remove("on");
+      paintSegs();
+    });
+  });
+}
+function paintSegs(){
+  [["segHui","hui"],["segJian","jian"]].forEach(function(pair){
+    Array.prototype.forEach.call($(pair[0]).children,function(b){
+      var v=b.getAttribute("data-v")||null;
+      b.className=draft[pair[1]]===v?(v?"sel-"+pair[1]:"sel-none"):"";
+      b.setAttribute("aria-pressed",draft[pair[1]]===v?"true":"false");
+    });
+  });
+}
+buildSeg($("segHui"),"hui");buildSeg($("segJian"),"jian");
+
+var CHIPS=["代萌早班","代萌中班","代萌全天","代诗早班","代诗中班","代诗全天","活动"];
+$("noteChips").innerHTML=CHIPS.map(function(c){return '<button>'+c+'</button>'}).join("");
+Array.prototype.forEach.call($("noteChips").children,function(b){
+  b.addEventListener("click",function(){
+    var inp=$("noteInput"),v=inp.value.trim(),c=b.textContent;
+    if(v.indexOf(c)>=0)return;
+    var nv=v?v+" "+c:c;
+    if(nv.length>40){toast("备注太长了，放不下");return}
+    inp.value=nv;editDirty=true;
+  });
+});
+
+function openEditor(k){
+  editKey=k;editDirty=false;
+  var p=k.split("-"),y=+p[0],m=+p[1]-1,d=+p[2];
+  var e=state.entries[k]||{};
+  var prefilled=false;
+  draft={hui:e.hui||null,jian:e.jian||null};
+  if(!e.hui&&!e.jian&&state.lastCombo){
+    draft={hui:state.lastCombo.hui,jian:state.lastCombo.jian};
+    prefilled=!!(draft.hui||draft.jian);
+  }
+  $("editTitle").textContent=(m+1)+"月"+d+"日";
+  $("editSub").textContent=y+"年 · "+WEEK[new Date(y,m,d).getDay()]+(k===todayKey()?" · 今天":"");
+  $("noteInput").value=e.note||"";
+  $("prefillHint").classList.toggle("on",prefilled);
+  $("clearDayBtn").style.visibility=(e.hui||e.jian||e.note)?"visible":"hidden";
+  paintSegs();
+  openSheet($("editSheet"));
+}
+function saveDay(showToast){
+  var note=$("noteInput").value.trim().slice(0,40);
+  var e={};
+  if(draft.hui)e.hui=draft.hui;
+  if(draft.jian)e.jian=draft.jian;
+  if(note)e.note=note;
+  if(e.hui||e.jian||e.note){
+    state.entries[editKey]=e;
+    if(e.hui||e.jian)state.lastCombo={hui:e.hui||null,jian:e.jian||null};
+  }else delete state.entries[editKey];
+  editDirty=false;
+  persist();render();
+  if(showToast){closeSheets();toast("已保存到本机")}
+}
+$("saveDayBtn").addEventListener("click",function(){saveDay(true)});
+$("clearDayBtn").addEventListener("click",function(){
+  var k=editKey,prev=state.entries[k]?JSON.parse(JSON.stringify(state.entries[k])):null;
+  delete state.entries[k];editDirty=false;
+  persist();render();closeSheets();
+  toast("已清除这天","撤销",function(){
+    if(prev)state.entries[k]=prev;
+    persist();render();toast("已恢复");
+  });
+});
+$("noteInput").addEventListener("input",function(){editDirty=true});
+$("noteInput").addEventListener("keydown",function(e){
+  if(e.key==="Enter"){e.preventDefault();saveDay(true)}
+});
+$("noteInput").addEventListener("focus",function(){
+  var inp=this;
+  setTimeout(function(){
+    try{inp.scrollIntoView({block:"center",behavior:"smooth"})}catch(e){}
+  },320);
+});
+
+/* 长按速记：按上次班型一键记；已是该班型则撤销 */
+function quickRecord(k,cell){
+  var e=state.entries[k];
+  if(!state.lastCombo||(!state.lastCombo.hui&&!state.lastCombo.jian)){
+    openEditor(k);toast("先记一次，之后长按就能速记");
+    return;
+  }
+  var same=e&&e.hui===(state.lastCombo.hui||undefined)&&e.jian===(state.lastCombo.jian||undefined);
+  if(same){
+    if(e.note){state.entries[k]={note:e.note};toast("已撤销速记，备注保留")}
+    else{delete state.entries[k];toast("已撤销速记")}
+  }else{
+    var ne={};
+    if(state.lastCombo.hui)ne.hui=state.lastCombo.hui;
+    if(state.lastCombo.jian)ne.jian=state.lastCombo.jian;
+    if(e&&e.note)ne.note=e.note;
+    state.entries[k]=ne;
+    toast("已速记："+[ne.hui?"慧"+SHIFT_NAMES[ne.hui]:"",ne.jian?"兼职"+SHIFT_NAMES[ne.jian]:""].filter(Boolean).join(" · "));
+  }
+  persist();render();
+  var c=document.querySelector('[data-key="'+k+'"]');
+  if(c){c.classList.add("pop");setTimeout(function(){c.classList.remove("pop")},420)}
+}
+
+/* 日期点按 / 长按（长按不触发点按，页面不跟手移动） */
+var pressTimer=null,longPressed=false,pressKey=null,pressX=0,pressY=0,suppressClickUntil=0;
+var grid=$("grid");
+grid.addEventListener("pointerdown",function(ev){
+  var cell=ev.target.closest(".day");if(!cell)return;
+  pressKey=cell.getAttribute("data-key");longPressed=false;
+  pressX=ev.clientX;pressY=ev.clientY;
+  clearTimeout(pressTimer);
+  pressTimer=setTimeout(function(){longPressed=true;quickRecord(pressKey,cell)},480);
+});
+grid.addEventListener("pointermove",function(ev){
+  if(Math.abs(ev.clientX-pressX)>10||Math.abs(ev.clientY-pressY)>10)
+    clearTimeout(pressTimer);
+});
+["pointerup","pointercancel","pointerleave"].forEach(function(t){
+  grid.addEventListener(t,function(){clearTimeout(pressTimer)});
+});
+grid.addEventListener("click",function(ev){
+  var cell=ev.target.closest(".day");if(!cell)return;
+  if(Date.now()<suppressClickUntil)return;
+  if(longPressed){longPressed=false;return}
+  openEditor(cell.getAttribute("data-key"));
+});
+grid.addEventListener("contextmenu",function(ev){ev.preventDefault()});
+
+/* 左右滑切月：跟手拖动，松手弹性回弹或滑出换月；箭头切月同样滑入 */
+var calCard=$("calCard");
+var monthAnim=false,monthAnimTimer=null,pendingShift=0;
+function reducedMotion(){
+  return !!(window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+function gridSlideIn(dir){
+  var g=$("grid");
+  if(reducedMotion()||!dir){g.style.transform="";g.style.opacity="";g.style.transition="";return}
+  g.style.transition="none";
+  g.style.transform="translateX("+(dir*72)+"px)";
+  g.style.opacity="0";
+  void g.offsetWidth;
+  g.style.transition="transform .46s cubic-bezier(.22,1.28,.36,1),opacity .3s ease";
+  g.style.transform="translateX(0)";
+  g.style.opacity="1";
+  setTimeout(function(){g.style.transition="";g.style.transform="";g.style.opacity=""},500);
+}
+function shiftMonthAnimated(n,fromDragX){
+  if(reducedMotion()){shiftMonth(n);return}
+  if(monthAnimTimer){clearTimeout(monthAnimTimer);monthAnimTimer=null;monthAnim=false;
+    if(pendingShift){shiftMonth(pendingShift);pendingShift=0}}
+  monthAnim=true;
+  var g=$("grid"),w=g.clientWidth||340;
+  var exitX=fromDragX!=null?Math.sign(fromDragX)*Math.max(190,w*.62):-n*Math.max(150,w*.45);
+  g.style.transition="transform .19s ease-in,opacity .19s ease-in";
+  g.style.transform="translateX("+exitX+"px)";
+  g.style.opacity="0";
+  pendingShift=n;
+  monthAnimTimer=setTimeout(function(){
+    monthAnimTimer=null;pendingShift=0;
+    shiftMonth(n);
+    gridSlideIn(n);
+    monthAnim=false;
+  },195);
+}
+var drag=null;
+calCard.addEventListener("pointerdown",function(ev){
+  if(monthAnim||ev.button>0)return;
+  drag={x:ev.clientX,y:ev.clientY,dx:0,locked:false,id:ev.pointerId};
+});
+calCard.addEventListener("pointermove",function(ev){
+  if(!drag||ev.pointerId!==drag.id||monthAnim)return;
+  var dx=ev.clientX-drag.x,dy=ev.clientY-drag.y;
+  if(!drag.locked){
+    if(Math.abs(dx)<9)return;
+    if(Math.abs(dy)>Math.abs(dx)){drag=null;return} /* 纵向滚动，放行 */
+    drag.locked=true;
+    clearTimeout(pressTimer); /* 滑动时不触发长按速记 */
+  }
+  drag.dx=dx;
+  var a=Math.abs(dx),shown=a<=130?a:130+(a-130)*.35; /* 拉远了有阻力感 */
+  var g=$("grid");
+  g.style.transition="none";
+  g.style.transform="translateX("+(Math.sign(dx)*shown)+"px)";
+  g.style.opacity=String(1-Math.min(a/650,.28));
+});
+function endDrag(ev,cancelled){
+  if(!drag||ev.pointerId!==drag.id)return;
+  var dx=drag.dx,locked=drag.locked;
+  drag=null;
+  if(!locked||monthAnim)return;
+  suppressClickUntil=Date.now()+450;
+  clearTimeout(pressTimer);
+  if(!cancelled&&Math.abs(dx)>56){
+    shiftMonthAnimated(dx<0?1:-1,dx);
+  }else{
+    var g=$("grid");
+    g.style.transition="transform .5s cubic-bezier(.34,1.56,.64,1),opacity .3s ease";
+    g.style.transform="translateX(0)";
+    g.style.opacity="1";
+    setTimeout(function(){g.style.transition="";g.style.transform="";g.style.opacity=""},540);
+  }
+}
+calCard.addEventListener("pointerup",function(ev){endDrag(ev,false)});
+calCard.addEventListener("pointercancel",function(ev){endDrag(ev,true)});
+
+function scrollTopSmooth(){
+  var reduce=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
+  window.scrollTo({top:0,behavior:reduce?"auto":"smooth"});
+}
+function shiftMonth(n){
+  viewM+=n;
+  if(viewM<0){viewM=11;viewY--} if(viewM>11){viewM=0;viewY++}
+  render();
+}
+$("prevBtn").addEventListener("click",function(){shiftMonthAnimated(-1)});
+$("nextBtn").addEventListener("click",function(){shiftMonthAnimated(1)});
+
+$("todayBtn").addEventListener("click",function(){
+  var t=new Date();
+  var dir=(t.getFullYear()*12+t.getMonth())>(viewY*12+viewM)?1:-1;
+  viewY=t.getFullYear();viewM=t.getMonth();render();gridSlideIn(dir);
+  scrollTopSmooth();
+});
+/* 全年汇总：点按钮开弹层，切年滑动，点月份跳过去 */
+$("yearBtn").addEventListener("click",function(){
+  sumY=viewY;renderYearSheet(true);openSheet($("yearSheet"));
+});
+function yearSheetShift(n){
+  sumY+=n;renderYearSheet(false);
+  var g=$("ysMonths");if(!g||reducedMotion())return;
+  g.style.transition="none";
+  g.style.transform="translateX("+(n*44)+"px)";g.style.opacity="0";
+  void g.offsetWidth;
+  g.style.transition="transform .42s cubic-bezier(.22,1.28,.36,1),opacity .26s ease";
+  g.style.transform="translateX(0)";g.style.opacity="1";
+  setTimeout(function(){g.style.transition="";g.style.transform="";g.style.opacity=""},460);
+}
+$("yearPrev").addEventListener("click",function(){yearSheetShift(-1)});
+$("yearNext").addEventListener("click",function(){yearSheetShift(1)});
+$("yearSheetBody").addEventListener("click",function(ev){
+  var b=ev.target.closest(".ys-month");if(!b)return;
+  jumpToMonth(sumY,+b.getAttribute("data-month"));
+});
+/* 点左上角年月选月份 */
+var pickerY=viewY;
+function renderPicker(pop){
+  $("pickerYear").textContent=pickerY+"年";
+  var t=new Date(),html="";
+  for(var m=0;m<12;m++){
+    var st=monthStats(pickerY,m);
+    var cur=(pickerY===t.getFullYear()&&m===t.getMonth());
+    var viewing=(pickerY===viewY&&m===viewM);
+    html+='<button class="month'+(cur?" cur":"")+(viewing?" viewing":"")+(pop?" pop-in":"")+
+      '" data-month="'+m+'"'+(pop?' style="animation-delay:'+(m*24)+'ms"':"")+
+      ' aria-label="'+pickerY+'年'+(m+1)+'月'+(cur?"，本月":"")+'">'+
+      '<div class="m">'+(m+1)+'月</div><div class="c">慧'+st.hui.work+' · 兼'+st.jian.work+'</div></button>';
+  }
+  $("pickerMonths").innerHTML=html;
+}
+function pickerYearShift(n){
+  pickerY+=n;renderPicker(false);
+  var g=$("pickerMonths");
+  if(reducedMotion())return;
+  g.style.transition="none";
+  g.style.transform="translateX("+(n*44)+"px)";g.style.opacity="0";
+  void g.offsetWidth;
+  g.style.transition="transform .42s cubic-bezier(.22,1.28,.36,1),opacity .26s ease";
+  g.style.transform="translateX(0)";g.style.opacity="1";
+  setTimeout(function(){g.style.transition="";g.style.transform="";g.style.opacity=""},460);
+}
+function jumpToMonth(y,m){
+  var dir=(y*12+m)>(viewY*12+viewM)?1:((y*12+m)<(viewY*12+viewM)?-1:0);
+  viewY=y;viewM=m;render();
+  closeSheets();
+  if(dir)gridSlideIn(dir);
+  scrollTopSmooth();
+}
+$("titleBtn").addEventListener("click",function(){
+  pickerY=viewY;renderPicker(true);openSheet($("pickerSheet"));
+});
+$("pickerPrevYear").addEventListener("click",function(){pickerYearShift(-1)});
+$("pickerNextYear").addEventListener("click",function(){pickerYearShift(1)});
+$("pickerMonths").addEventListener("click",function(ev){
+  var b=ev.target.closest(".month");if(!b)return;
+  jumpToMonth(pickerY,+b.getAttribute("data-month"));
+});
+$("pickerToday").addEventListener("click",function(){
+  var t=new Date();jumpToMonth(t.getFullYear(),t.getMonth());
+});
+$("guideX").addEventListener("click",function(){
+  state.guideDismissed=true;persist();render();
+});
+
+/* ---------- 首次引导：开屏后三步，可跳过；看完/跳过后不再自动出现 ---------- */
+var obStep=0;
+function isStandaloneApp(){
+  return window.navigator.standalone===true||
+    (window.matchMedia&&matchMedia("(display-mode: standalone)").matches);
+}
+function updateOnboard(){
+  $("onboardTrack").style.transform="translateX(-"+(obStep*100)+"%)";
+  Array.prototype.forEach.call($("onboardDots").children,function(d,i){
+    d.classList.toggle("cur",i===obStep);
+  });
+  $("onboardPrev").hidden=obStep===0;
+  $("onboardSkip").hidden=obStep===2;
+  $("onboardNext").textContent=obStep===2?"开始记班":"下一步";
+}
+function showOnboard(){
+  obStep=0;
+  $("obDay").textContent=new Date().getDate();
+  if(isStandaloneApp()){
+    $("onboardTitle").textContent="已经装到桌面啦";
+    $("obStep1Text").innerHTML="以后点桌面图标就能打开，<b>秒开、没网也能记</b>，记录都存在这台手机里。下面两步讲记班和截图保存，看完就能上手。";
+  }
+  updateOnboard();
+  var ob=$("onboard");
+  ob.hidden=false;
+  document.body.style.overflow="hidden";
+  requestAnimationFrame(function(){requestAnimationFrame(function(){
+    ob.classList.add("on");
+    try{$("onboardNext").focus({preventScroll:true})}catch(e){}
+  })});
+}
+function closeOnboard(){
+  var ob=$("onboard");
+  if(ob.hidden)return;
+  if(!state.onboardDone){state.onboardDone=true;persist()}
+  ob.classList.remove("on");
+  document.body.style.overflow="";
+  setTimeout(function(){ob.hidden=true},340);
+}
+$("onboardNext").addEventListener("click",function(){
+  if(obStep<2){obStep++;updateOnboard()}
+  else closeOnboard();
+});
+$("onboardPrev").addEventListener("click",function(){
+  if(obStep>0){obStep--;updateOnboard()}
+});
+$("onboardSkip").addEventListener("click",closeOnboard);
+$("onboard").addEventListener("click",function(ev){
+  if(ev.target===this)closeOnboard();
+});
+document.addEventListener("keydown",function(ev){
+  if(ev.key==="Escape"&&!$("onboard").hidden)closeOnboard();
+});
+(function(){
+  var sx=null,sy=null,card=$("onboardCard");
+  card.addEventListener("touchstart",function(ev){
+    var t=ev.touches[0];sx=t.clientX;sy=t.clientY;
+  },{passive:true});
+  card.addEventListener("touchend",function(ev){
+    if(sx===null)return;
+    var t=ev.changedTouches[0],dx=t.clientX-sx,dy=t.clientY-sy;
+    sx=sy=null;
+    if(Math.abs(dx)<52||Math.abs(dx)<Math.abs(dy)*1.4)return;
+    if(dx<0&&obStep<2){obStep++;updateOnboard()}
+    else if(dx>0&&obStep>0){obStep--;updateOnboard()}
+  },{passive:true});
+})();
+$("onboardReplayBtn").addEventListener("click",function(){
+  closeSheets();
+  setTimeout(showOnboard,80);
+});
+/* 首次打开：等开屏播完（或被轻点跳过）再出引导，别和开屏叠在一起 */
+function maybeShowOnboardFirst(){
+  if(state.onboardDone)return;
+  var tries=0;
+  var timer=setInterval(function(){
+    tries++;
+    if(state.onboardDone){clearInterval(timer);return}
+    if(!document.getElementById("splash")||tries>24){
+      clearInterval(timer);
+      if($("shotPreview").hidden)showOnboard();
+    }
+  },150);
+}
+
+/* ---------- 截图本月：Canvas 画当月日历+汇总成高清图，跟随深浅主题 ---------- */
+function monthShotCanvas(){
+  var dark=state.settings.theme==="dark"||
+    (state.settings.theme==="auto"&&window.matchMedia&&
+     matchMedia("(prefers-color-scheme: dark)").matches);
+  var P=dark?{
+    bg:"#211a15",card:"#2c231c",ink:"#f2e7d8",ink2:"#cdb198",ink3:"#ab9276",
+    line:"#40332a",peach:"#f0a173",peachBg:"#4a3121",peachInk:"#ffc39c",
+    mint:"#8fc7ab",mintBg:"#274034",mintInk:"#b5e2cb",todayInk:"#3a2415",
+    shadow:"rgba(0,0,0,.4)"
+  }:{
+    bg:"#faf2e8",card:"#fffdf9",ink:"#3d2f26",ink2:"#7a624e",ink3:"#9a8065",
+    line:"#f0e3d2",peach:"#e8875a",peachBg:"#fbe4d2",peachInk:"#a8511f",
+    mint:"#5d9b82",mintBg:"#ddefe4",mintInk:"#2f6b52",todayInk:"#ffffff",
+    shadow:"rgba(122,84,50,.16)"
+  };
+  var FONT='-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif';
+  function font(w,s){return w+" "+s+"px "+FONT}
+  var W=1170,PAD=48,CARDW=W-PAD*2,INNERX=PAD+24,INNERW=CARDW-48,CELLW=INNERW/7;
+  var canvas=document.createElement("canvas");
+  canvas.width=W;canvas.height=10;
+  var ctx=canvas.getContext("2d");
+
+  /* 先排版：算每格备注折行和每行高度，备注完整显示不截断 */
+  var first=new Date(viewY,viewM,1);
+  var startOffset=(first.getDay()+6)%7;
+  var daysInMonth=new Date(viewY,viewM+1,0).getDate();
+  var prevDays=new Date(viewY,viewM,0).getDate();
+  var weeks=Math.ceil((startOffset+daysInMonth)/7);
+  var tk=todayKey(),cells=[],rowH=[];
+  ctx.font=font(500,30);
+  for(var i=0;i<weeks*7;i++){
+    var dNum=i-startOffset+1,y=viewY,m=viewM,other=false;
+    if(dNum<1){dNum=prevDays+dNum;m=viewM-1;other=true}
+    else if(dNum>daysInMonth){dNum=dNum-daysInMonth;m=viewM+1;other=true}
+    if(m<0){m=11;y--} if(m>11){m=0;y++}
+    var k=keyOf(y,m,dNum),e=state.entries[k]||{};
+    var lines=[];
+    if(e.note){
+      var line="",chars=Array.from(e.note);
+      chars.forEach(function(ch){
+        if(line&&ctx.measureText(line+ch).width>CELLW-14){lines.push(line);line=ch===" "?"":ch}
+        else line+=ch;
+      });
+      if(line)lines.push(line);
+    }
+    var need=18+58+16;
+    if(e.hui)need+=8+48;
+    if(e.jian)need+=8+48;
+    if(lines.length)need+=8+lines.length*40;
+    var r=Math.floor(i/7);
+    rowH[r]=Math.max(rowH[r]||196,need);
+    cells.push({dNum:dNum,other:other,k:k,e:e,lines:lines,
+                dow:new Date(y,m,dNum).getDay(),row:r,col:i%7});
+  }
+  /* 截图范围就三块：年月标题 + 当月日历记录 + 月汇总，
+     不要全年/按钮/页脚等多余元素 */
+  var calY=196,calH=28+70+22;
+  rowH.forEach(function(h){calH+=h});
+  var sumY=calY+calH+44,sumH=468;
+  var H=sumY+sumH+56;
+  canvas.height=H;
+  ctx=canvas.getContext("2d");
+  ctx.textBaseline="middle";
+
+  function rr(x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+  }
+  function card(x,y,w,h){
+    ctx.save();
+    ctx.shadowColor=P.shadow;ctx.shadowBlur=36;ctx.shadowOffsetY=12;
+    ctx.fillStyle=P.card;rr(x,y,w,h,56);ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle=P.line;ctx.lineWidth=2;rr(x,y,w,h,56);ctx.stroke();
+  }
+
+  ctx.fillStyle=P.bg;ctx.fillRect(0,0,W,H);
+
+  /* 头部：只有年月标题 */
+  ctx.textAlign="left";ctx.fillStyle=P.ink;ctx.font=font(800,92);
+  ctx.fillText(viewY+"年"+(viewM+1)+"月",PAD,104);
+
+  /* 日历卡 */
+  card(PAD,calY,CARDW,calH);
+  var weekNames=["周一","周二","周三","周四","周五","周六","周日"];
+  ctx.font=font(600,38);ctx.textAlign="center";
+  weekNames.forEach(function(n,c){
+    ctx.fillStyle=c>=5?P.peachInk:P.ink2;
+    ctx.fillText(n,INNERX+CELLW*c+CELLW/2,calY+28+35);
+  });
+  var rowY=calY+28+70;
+  for(var r2=0;r2<weeks;r2++){
+    if(r2>0){
+      ctx.strokeStyle=P.line;ctx.lineWidth=2;
+      ctx.beginPath();ctx.moveTo(INNERX,rowY);ctx.lineTo(INNERX+INNERW,rowY);ctx.stroke();
+    }
+    cells.forEach(function(cell){
+      if(cell.row!==r2)return;
+      var cx=INNERX+CELLW*cell.col+CELLW/2,cy=rowY+18;
+      ctx.save();
+      if(cell.other)ctx.globalAlpha=.42;
+      var isToday=cell.k===tk;
+      if(isToday){
+        ctx.fillStyle=P.peach;
+        ctx.beginPath();ctx.arc(cx,cy+29,43,0,Math.PI*2);ctx.fill();
+      }
+      ctx.font=font(700,54);ctx.textAlign="center";
+      ctx.fillStyle=isToday?P.todayInk:
+        ((cell.dow===0||cell.dow===6)?P.peachInk:P.ink);
+      ctx.fillText(String(cell.dNum),cx,cy+31);
+      if(WORK[cell.e.hui]){
+        var dw=ctx.measureText(String(cell.dNum)).width;
+        var dotX=isToday?cx+40:cx+dw/2+20,dotY=isToday?cy+2:cy+7;
+        ctx.fillStyle=state.settings.ring;
+        ctx.beginPath();ctx.arc(dotX,dotY,10,0,Math.PI*2);ctx.fill();
+        ctx.strokeStyle=P.card;ctx.lineWidth=5;ctx.stroke();
+      }
+      cy+=58;
+      [["hui",cell.e.hui],["jian",cell.e.jian]].forEach(function(pair){
+        var role=pair[0],shift=pair[1];
+        if(!shift)return;
+        cy+=8;
+        var label=(role==="hui"?"慧":"兼")+SHIFTS[shift];
+        ctx.font=font(700,32);
+        var pw=ctx.measureText(label).width+46;
+        ctx.save();
+        ctx.translate(cx,cy+24);
+        ctx.rotate(role==="hui"?-0.021:0.014);
+        if(shift!=="rest"){
+          ctx.fillStyle=role==="hui"?P.peachBg:P.mintBg;
+          rr(-pw/2,-24,pw,48,24);ctx.fill();
+        }
+        ctx.fillStyle=shift==="rest"?P.ink3:(role==="hui"?P.peachInk:P.mintInk);
+        ctx.textAlign="center";
+        ctx.fillText(label,0,2);
+        ctx.restore();
+        cy+=48;
+      });
+      if(cell.lines.length){
+        cy+=8;
+        ctx.font=font(500,30);ctx.fillStyle=P.ink2;ctx.textAlign="center";
+        cell.lines.forEach(function(ln,li){
+          ctx.fillText(ln,cx,cy+20+li*40);
+        });
+      }
+      ctx.restore();
+    });
+    rowY+=rowH[r2];
+  }
+
+  /* 汇总卡 */
+  card(PAD,sumY,CARDW,sumH);
+  var sx=PAD+52,sx2=W-PAD-52;
+  ctx.textAlign="left";ctx.fillStyle=P.ink;ctx.font=font(800,54);
+  var sumTitle=(viewM+1)+"月汇总";
+  ctx.fillText(sumTitle,sx,sumY+48+28);
+  var sumTitleW=ctx.measureText(sumTitle).width;
+  ctx.fillStyle=P.ink3;ctx.font=font(500,36);
+  ctx.fillText("本月辛苦啦",sx+sumTitleW+24,sumY+48+30);
+  var stats=monthStats(viewY,viewM);
+  var rowsY=sumY+48+54+24;
+  [["hui","慧",stats.hui,P.peach],["jian","兼职",stats.jian,P.mint]].forEach(function(row,idx){
+    var midY=rowsY+idx*112+56;
+    if(idx>0){
+      ctx.strokeStyle=P.line;ctx.lineWidth=2;
+      ctx.beginPath();ctx.moveTo(sx,rowsY+idx*112);ctx.lineTo(sx2,rowsY+idx*112);ctx.stroke();
+    }
+    ctx.fillStyle=row[3];
+    ctx.beginPath();ctx.arc(sx+14,midY,14,0,Math.PI*2);ctx.fill();
+    ctx.textAlign="left";ctx.fillStyle=P.ink;ctx.font=font(700,46);
+    ctx.fillText(row[1],sx+46,midY+2);
+    ctx.font=font(800,74);
+    var bigX=sx+196;
+    ctx.fillText(String(row[2].work),bigX,midY+2);
+    var bigW=ctx.measureText(String(row[2].work)).width;
+    ctx.fillStyle=P.ink2;ctx.font=font(500,40);
+    ctx.fillText("天上班",bigX+bigW+16,midY+8);
+    ctx.textAlign="right";
+    ctx.fillText("早"+row[2].early+" · 中"+row[2].mid+" · 全"+row[2].full+" · 休"+row[2].rest,sx2,midY+2);
+  });
+  ctx.textAlign="left";ctx.fillStyle=P.ink2;ctx.font=font(500,40);
+  ctx.fillText("代班 "+stats.dai+" 次　已记录 "+stats.recorded+" 天",sx,rowsY+224+28+21);
+
+  return canvas;
+}
+/* 截图本月：生成后直接全屏预览。iOS 网页不能静默写相册，最直接的
+   路径就是让用户长按图片选「存储到照片」；另给分享/下载按钮兜底。
+   预览图用 data URL（长按保存最稳），分享/下载用同一份 Blob。 */
+var shotBlob=null,shotName="",shotTitle="";
+function shotDownload(){
+  if(!shotBlob)return;
+  var a=document.createElement("a");
+  a.href=URL.createObjectURL(shotBlob);
+  a.download=shotName;
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(function(){URL.revokeObjectURL(a.href)},4000);
+  toast("已开始下载，去下载列表或「文件」里找");
+}
+function closeShotPreview(){
+  var p=$("shotPreview");
+  if(p.hidden)return;
+  p.hidden=true;
+  document.body.style.overflow="";
+  try{$("shotBtn").focus({preventScroll:true})}catch(e){}
+}
+$("shotPreviewClose").addEventListener("click",closeShotPreview);
+$("shotPreview").addEventListener("click",function(ev){
+  if(ev.target===this)closeShotPreview();
+});
+document.addEventListener("keydown",function(ev){
+  if(ev.key==="Escape")closeShotPreview();
+});
+/* 长按住图片后把引导切到第 2 步：菜单里选「存储到照片」。
+   只监听不拦截，iOS 的长按菜单照常弹出。 */
+(function(){
+  var holdTimer=null,img=$("shotPreviewImg");
+  function held(){
+    $("shotStep1").classList.remove("hot");
+    $("shotStep2").classList.add("hot");
+    $("shotPreviewHint").textContent="在弹出的菜单里选「存储到照片」，就进相册了。";
+    $("shotPressBadge").textContent="选「存储到照片」";
+  }
+  img.addEventListener("touchstart",function(){
+    clearTimeout(holdTimer);holdTimer=setTimeout(held,550);
+  },{passive:true});
+  ["touchend","touchcancel","touchmove"].forEach(function(ev){
+    img.addEventListener(ev,function(){clearTimeout(holdTimer)},{passive:true});
+  });
+  img.addEventListener("contextmenu",held);
+})();
+$("shotDownloadBtn").addEventListener("click",shotDownload);
+$("shotShareBtn").addEventListener("click",function(){
+  if(!shotBlob)return;
+  var file=null;
+  try{file=new File([shotBlob],shotName,{type:"image/png"})}catch(e){}
+  if(file&&navigator.canShare&&navigator.canShare({files:[file]})){
+    navigator.share({files:[file],title:shotTitle}).then(function(){
+      toast("已分享");
+    },function(err){
+      if(!err||err.name!=="AbortError")shotDownload();
+    });
+    return;
+  }
+  shotDownload();
+});
+$("shotBtn").addEventListener("click",function(){
+  var btn=this,label=$("shotLabel");
+  if(btn.disabled)return;
+  btn.disabled=true;label.textContent="生成中…";
+  function done(){btn.disabled=false;label.textContent="截图本月"}
+  var dataUrl=null;
+  shotName=viewY+"年"+(viewM+1)+"月排班.png";
+  shotTitle=viewY+"年"+(viewM+1)+"月排班";
+  try{
+    dataUrl=monthShotCanvas().toDataURL("image/png");
+    var bin=atob(dataUrl.split(",")[1]),bytes=new Uint8Array(bin.length);
+    for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    shotBlob=new Blob([bytes],{type:"image/png"});
+  }catch(e){shotBlob=null}
+  done();
+  if(!shotBlob||!dataUrl){toast("截图生成失败，再试一次");return}
+  $("shotPreviewTitle").textContent="截图生成好了";
+  $("shotPreviewHint").textContent=shotTitle+" · 这样就存进相册了；也可以点下面「分享」发给别人。";
+  $("shotStep1").classList.add("hot");
+  $("shotStep2").classList.remove("hot");
+  $("shotPressBadge").textContent="长按这张图保存到相册";
+  $("shotPressBadge").style.display="";
+  $("shotPreviewImg").src=dataUrl;
+  $("shotPreview").hidden=false;
+  document.body.style.overflow="hidden";
+  try{$("shotPreviewClose").focus({preventScroll:true})}catch(e){}
+});
+
+/* ---------- 备份与设置 ---------- */
+function fmtTime(ts){
+  var d=new Date(ts);
+  return (d.getMonth()+1)+"月"+d.getDate()+"日 "+pad(d.getHours())+":"+pad(d.getMinutes());
+}
+function refreshBackupSheet(){
+  $("dataStatus").textContent="共记录 "+entryCount()+" 天"+
+    (state.updatedAt?" · 上次保存 "+fmtTime(state.updatedAt):"")+
+    " · 数据只存在这台手机（双份保存） · "+swStatusText();
+  $("swStatusDetail").textContent=swDetailText();
+  $("swRetryBtn").disabled=swCacheState==="pending";
+  $("swRetryBtn").textContent=swCacheState==="ready"?"检查更新":"重新尝试";
+  var snaps=readSnaps();
+  $("snapList").innerHTML=snaps.length?snaps.map(function(s,i){
+    return '<div class="snap"><span class="d">'+esc(s.label||"快照")+" · "+fmtTime(s.at)+
+      " · "+s.count+' 天</span><button data-snap="'+i+'">恢复</button></div>';
+  }).join(""):'<div class="snap"><span class="d">记过班之后这里会自动留快照</span></div>';
+  Array.prototype.forEach.call($("snapList").querySelectorAll("[data-snap]"),function(b){
+    b.addEventListener("click",function(){
+      var s=readSnaps()[+b.getAttribute("data-snap")];
+      if(!s)return;
+      var restored=null;
+      try{restored=sanitize(JSON.parse(s.data))}catch(e){}
+      if(!restored){toast("这份快照读不了");return}
+      snapshot("恢复前");
+      var keepOb=state.onboardDone;
+      state=restored;state.onboardDone=keepOb||state.onboardDone;
+      persist();render();refreshBackupSheet();
+      toast("已恢复到 "+fmtTime(s.at)+" 的记录");
+    });
+  });
+  Array.prototype.forEach.call($("themeSeg").children,function(b){
+    b.classList.toggle("sel",b.getAttribute("data-theme")===state.settings.theme);
+  });
+  Array.prototype.forEach.call($("ringSwatches").children,function(b){
+    b.classList.toggle("sel",b.getAttribute("data-ring")===state.settings.ring);
+  });
+  var sw=$("noteSwitch");
+  sw.classList.toggle("on",state.settings.showNotes);
+  sw.setAttribute("aria-checked",state.settings.showNotes?"true":"false");
+}
+$("backupBtn").addEventListener("click",function(){refreshBackupSheet();openSheet($("backupSheet"))});
+$("helpBtn").addEventListener("click",function(){openSheet($("helpSheet"))});
+
+function backupText(){
+  return JSON.stringify({app:"排班日历本地版",exportedAt:new Date().toISOString(),state:state},null,2);
+}
+$("exportBtn").addEventListener("click",function(){
+  var name="排班日历备份-"+todayKey()+".json";
+  var blob=new Blob([backupText()],{type:"application/json"});
+  function download(){
+    var a=document.createElement("a");
+    a.href=URL.createObjectURL(blob);
+    a.download=name;
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(function(){URL.revokeObjectURL(a.href)},4000);
+    toast("备份文件已生成，存好它");
+  }
+  var file=null;
+  try{file=new File([blob],name,{type:"application/json"})}catch(e){}
+  if(file&&navigator.canShare&&navigator.canShare({files:[file]})){
+    navigator.share({files:[file],title:"排班日历备份"}).then(function(){
+      toast("备份已分享，存到「文件」或发给自己");
+    },function(err){
+      if(!err||err.name!=="AbortError")download();
+    });
+    return;
+  }
+  download();
+});
+$("copyBtn").addEventListener("click",function(){
+  var txt=backupText();
+  function done(){toast("备份文本已复制，可粘贴存到备忘录")}
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(txt).then(done,function(){fallback()});
+  }else fallback();
+  function fallback(){
+    var box=$("pasteBox");box.value=txt;box.focus();box.select();
+    toast("已填入下方框，长按全选复制");
+  }
+});
+function doImport(text){
+  var parsed=null;
+  try{parsed=JSON.parse(text)}catch(e){}
+  var rawState=parsed&&parsed.state?parsed.state:parsed;
+  if(!rawState||typeof rawState!=="object"||!rawState.entries||
+     typeof rawState.entries!=="object"||Array.isArray(rawState.entries)){
+    toast("导入失败：这不是排班日历的备份");return;
+  }
+  var incoming=sanitize(rawState);
+  if(!Object.keys(incoming.entries).length&&entryCount()>0){
+    toast("这份备份里没有记录，已取消导入，现有记录没动");return;
+  }
+  snapshot("导入前");
+  var keepGuide=state.guideDismissed,keepOnboard=state.onboardDone;
+  state=incoming;state.guideDismissed=keepGuide||state.guideDismissed;
+  state.onboardDone=keepOnboard||state.onboardDone;
+  persist();render();refreshBackupSheet();
+  toast("导入成功，共 "+entryCount()+" 天记录");
+}
+$("importBtn").addEventListener("click",function(){$("importFile").click()});
+$("importFile").addEventListener("change",function(){
+  var f=this.files&&this.files[0];this.value="";
+  if(!f)return;
+  var reader=new FileReader();
+  reader.onload=function(){doImport(String(reader.result||""))};
+  reader.onerror=function(){toast("文件读取失败")};
+  reader.readAsText(f);
+});
+$("pasteImportBtn").addEventListener("click",function(){
+  var v=$("pasteBox").value.trim();
+  if(!v){toast("先把备份文本粘贴到框里");return}
+  doImport(v);
+});
+Array.prototype.forEach.call($("themeSeg").children,function(b){
+  b.addEventListener("click",function(){
+    state.settings.theme=b.getAttribute("data-theme");
+    persist();render();refreshBackupSheet();
+  });
+});
+Array.prototype.forEach.call($("ringSwatches").children,function(b){
+  b.addEventListener("click",function(){
+    state.settings.ring=b.getAttribute("data-ring");
+    persist();render();refreshBackupSheet();
+  });
+});
+$("noteSwitch").addEventListener("click",function(){
+  state.settings.showNotes=!state.settings.showNotes;
+  persist();render();refreshBackupSheet();
+});
+var wipeArmed=false,wipeTimer=null;
+$("wipeBtn").addEventListener("click",function(){
+  if(!wipeArmed){
+    wipeArmed=true;this.textContent="再点一次确认清空";
+    var btn=this;
+    wipeTimer=setTimeout(function(){wipeArmed=false;btn.textContent="清空"},3500);
+    return;
+  }
+  clearTimeout(wipeTimer);wipeArmed=false;this.textContent="清空";
+  snapshot("清空前");
+  state.entries={};state.lastCombo=null;
+  persist();render();refreshBackupSheet();
+  toast("已清空（快照里还能恢复）");
+});
+
+/* ---------- 启动：先用本机同步数据秒开，再核对 IndexedDB ---------- */
+var fromLS=lsRead();
+if(fromLS)state=fromLS;
+try{
+  localStorage.setItem(LS_KEY+".probe","1");
+  localStorage.removeItem(LS_KEY+".probe");
+  lsOk=true;
+}catch(e){lsOk=false}
+render();updateSavedPill();refreshBackupSheet();
+window.__paiBanBooted=true;
+maybeShowOnboardFirst();
+/* 离线缓存：sw.js 与本页同在 assets/（托管平台只打包 index.html +
+   assets/，根目录的 sw.js 不会被发布；旧版把 sw.js 放 assets/ 却想
+   接管根页面，注册被浏览器拒绝、缓存永远装不上——这正是桌面图标
+   每次都要重新联网加载的原因）。注册后 install 预缓存本页，之后
+   cache-first 秒开、后台更新，断网也能进。
+   注册结果不静默吞掉：状态写进「备份与设置」，桌面图标里失败还会提示。 */
+window.__paiBanSWState="pending";
+function setSWState(s){
+  swCacheState=s;window.__paiBanSWState=s;
+  refreshBackupSheet();
+}
+var swMsgBound=false,swUpdateToastShown=false;
+function registerSW(){
+  var standalone=window.navigator.standalone===true||
+    (window.matchMedia&&matchMedia("(display-mode: standalone)").matches);
+  function failed(err){
+    if(window.__paiBanSWState==="ready")return;
+    var msg=String((err&&err.message)||err||"");
+    /* 给用户看中文原因，原始错误只进 console */
+    if(/[一-鿿]/.test(msg))swError=msg.slice(0,80);
+    else if(/scope/i.test(msg))swError="缓存范围不被浏览器允许";
+    else if(/script|404|fetch|network/i.test(msg))swError="缓存文件没加载到，检查网络后重试";
+    else if(/support|secure|insecure/i.test(msg))swError="当前打开方式不支持离线缓存";
+    else swError="浏览器拒绝了缓存注册";
+    setSWState("failed");
+    if(window.console&&console.warn)console.warn("离线缓存注册失败：",err);
+    if(standalone)toast("离线缓存没装上，打开仍需联网（记录不受影响）");
+  }
+  if(!("serviceWorker" in navigator)||!window.isSecureContext){
+    setSWState("unsupported");return;
+  }
+  setSWState("pending");
+  if(!swMsgBound){
+    swMsgBound=true;
+    navigator.serviceWorker.addEventListener("message",function(ev){
+      if(ev.data&&ev.data.type==="PAI_BAN_UPDATED"&&!swUpdateToastShown){
+        swUpdateToastShown=true;
+        toast("日历有新版本了","重新加载",function(){location.reload()});
+      }
+    });
+  }
+  var settled=false;
+  var timer=setTimeout(function(){
+    if(!settled)failed(new Error("缓存准备超时，网络可能太慢"));
+  },15000);
+  var regRef=null;
+  try{
+    navigator.serviceWorker.register("./sw.js")
+      .then(function(reg){
+        regRef=reg||null;
+        if(reg&&reg.update)reg.update().catch(function(){});
+        return navigator.serviceWorker.ready;
+      })
+      .then(function(readyReg){
+        var reg=readyReg||regRef;
+        /* 真正确认本页已进缓存，才算装好，不只看注册没报错 */
+        if(!reg||!reg.scope)
+          throw new Error("当前打开方式不支持离线缓存，请用 Safari 或桌面图标打开");
+        if(!window.caches)throw new Error("当前打开方式不支持离线缓存");
+        return caches.match(new URL("app.html",reg.scope).href,{ignoreSearch:true});
+      })
+      .then(function(hit){
+        settled=true;clearTimeout(timer);
+        if(hit){swError="";setSWState("ready")}
+        else failed(new Error("页面还没进缓存"));
+      })
+      .catch(function(err){
+        settled=true;clearTimeout(timer);failed(err);
+      });
+  }catch(err){
+    settled=true;clearTimeout(timer);failed(err);
+  }
+}
+registerSW();
+$("swRetryBtn").addEventListener("click",function(){
+  registerSW();
+  toast("正在重新尝试缓存…");
+});
+if(navigator.storage&&navigator.storage.persist){
+  persistAsked=true;navigator.storage.persist().catch(function(){});
+}
+idbOpen(function(){
+  updateSavedPill();
+  idbRead(function(fromIDB){
+    if(fromIDB&&fromIDB.updatedAt>state.updatedAt){
+      state=fromIDB;lsWrite();render();
+    }else if(state.updatedAt>0){
+      idbWrite();
+    }
+  });
+});
+/* 另一个标签页改了数据，这里同步过来，别互相覆盖 */
+window.addEventListener("storage",function(e){
+  if(e.key!==LS_KEY||!e.newValue)return;
+  try{
+    var inc=sanitize(JSON.parse(e.newValue));
+    if(inc&&inc.updatedAt>state.updatedAt){
+      state=inc;render();
+      if(openSheetEl===$("backupSheet"))refreshBackupSheet();
+    }
+  }catch(err){}
+});
+/* 切后台/关页面前落盘；从后台回来若已跨天，刷新到新的一天 */
+var lastToday=todayKey();
+function flush(){
+  var cur=lsRead();
+  if(cur&&cur.updatedAt>state.updatedAt){state=cur;render();return}
+  lsWrite();idbWrite();
+}
+function checkRollover(){
+  var tk=todayKey();
+  if(tk===lastToday)return;
+  var p=lastToday.split("-"),wasCurrent=(viewY===+p[0]&&viewM===+p[1]-1);
+  lastToday=tk;
+  if(wasCurrent){var t=new Date();viewY=t.getFullYear();viewM=t.getMonth()}
+  render();
+}
+document.addEventListener("visibilitychange",function(){
+  if(document.visibilityState==="hidden")flush();else checkRollover();
+});
+window.addEventListener("pagehide",flush);
+window.addEventListener("focus",checkRollover);
+})();
+</script>
+</body>
+</html>
